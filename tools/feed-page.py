@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""feed-page.py SITE [stable|testing]: a small index.html for people, from SITE/index.json.
+"""feed-page.py SITE [stable|testing ROOT yes|no]: a small index.html for people, from SITE/index.json.
 Apps are grouped by category as on the phone (issue 30): the fixed order, General for
 an app without one, and no headings when there is only one group. With a channel the
-page says which one it is and links to the other (tools/channels.sh); without, it is
-the page of a feed on its own, as `make feed` writes it."""
+page says which one it is and links to the other (tools/channels.sh): ROOT is the way
+from SITE to the top of the published site ("" or "../"), and yes when there is a
+Testing channel to link to. Without, it is the page of a feed on its own, as
+`make feed` writes it."""
 import html
 import json
 import os
@@ -14,6 +16,8 @@ CATEGORIES = ["General", "Games", "Radio", "Tools", "Media"]
 
 d = sys.argv[1]
 channel = sys.argv[2] if len(sys.argv) > 2 else None
+root = sys.argv[3] if len(sys.argv) > 3 else ""
+has_testing = len(sys.argv) > 4 and sys.argv[4] == "yes"
 with open(os.path.join(d, "index.json")) as f:
     feed = json.load(f)
 shots = sorted(os.listdir(os.path.join(d, "screenshots")))
@@ -40,13 +44,14 @@ for c in groups:
     rows += [entry(a, "h3" if len(groups) > 1 else "h2") for a in feed["apps"] if category(a) == c]
 if channel == "testing":
     title = "Apps for the open T48S firmware: Testing"
-    about = ("""<p>The <b>Testing</b> channel: new versions of apps, for people who want to try them before
+    about = (f"""<p>The <b>Testing</b> channel: new versions of apps, for people who want to try them before
 everyone gets them. To use it, add the address of this page's <a href="index.json">index.json</a>
 on the phone under Settings, Apps, Feeds. An app installed from this feed takes its updates from
-this feed. The stable feed is <a href="../">here</a>.</p>""")
+this feed. The stable feed is <a href="{root}main/">here</a>.</p>""")
 elif channel == "stable":
     title = "Apps for the open T48S firmware"
-    about = """<p>New versions are tried first in the <a href="testing/">Testing</a> channel.</p>"""
+    about = (f"""<p>New versions are tried first in the <a href="{root}testing/">Testing</a> channel.</p>"""
+             if has_testing else "")
 else:
     title, about = "Apps for the open T48S firmware", ""
 print(f"""<!doctype html><meta charset="utf-8"><title>T48 apps{": Testing" if channel == "testing" else ""}</title>

@@ -2,7 +2,8 @@
 # Builds every app against the published SDK (never a checkout of the firmware
 # repo), runs each in the PC simulator, packs .t48app files and, on main or
 # testing, publishes both channels on GitHub Pages (tools/channels.sh): main's
-# index.json at the root, the phone's default feed, and testing's in testing/.
+# in main/, the phone's default feed (and a copy at the root for older firmware),
+# and testing's in testing/.
 name: build
 
 on:

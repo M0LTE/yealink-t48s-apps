@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # channels.sh OUT: the published site, both channels, in OUT. Run by CI after
 # `make feed` on main or testing, with T48_SDK set.
-#   OUT/            the stable feed, from main: the phone's default
+#   OUT/main/       the stable feed, from main: the phone's default
+#   OUT/            the same again, for firmware that has the old default
+#                   address built in. Kept for good: phones are not all updated
 #   OUT/testing/    the Testing feed, from testing: added on the phone by hand
 # The branch CI is on is already built in site/; the other is built here from a
 # worktree. With no testing branch there is no Testing feed. README.md says how
@@ -11,9 +13,8 @@ set -eu
 out=$1
 here=${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}
 rm -rf "$out"
+mkdir -p "$out"
 for b in main testing; do
-    dir=$out
-    [ "$b" = main ] || dir=$out/testing
     if [ "$b" = "$here" ]; then
         src=site
     else
@@ -27,11 +28,12 @@ for b in main testing; do
         make -C "$wt" feed
         src=$wt/site
     fi
-    mkdir -p "$(dirname "$dir")"
-    cp -r "$src" "$dir"
+    cp -r "$src" "$out/$b"
 done
-# the page for people says which channel it is, whichever branch built it
-if [ -d "$out/testing" ]; then
-    tools/feed-page.py "$out/testing" testing > "$out/testing/index.html"
-    tools/feed-page.py "$out" stable > "$out/index.html"
-fi
+cp -r "$out/main/." "$out/"
+# the pages for people say which channel they are, whichever branch built them
+t=no
+[ -d "$out/testing" ] && t=yes
+tools/feed-page.py "$out" stable "" $t > "$out/index.html"
+tools/feed-page.py "$out/main" stable ../ $t > "$out/main/index.html"
+[ $t = no ] || tools/feed-page.py "$out/testing" testing ../ yes > "$out/testing/index.html"
