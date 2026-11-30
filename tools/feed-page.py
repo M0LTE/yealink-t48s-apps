@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""feed-page.py SITE: a small index.html for people, from SITE/index.json.
+"""feed-page.py SITE [stable|testing]: a small index.html for people, from SITE/index.json.
 Apps are grouped by category as on the phone (issue 30): the fixed order, General for
-an app without one, and no headings when there is only one group."""
+an app without one, and no headings when there is only one group. With a channel the
+page says which one it is and links to the other (tools/channels.sh); without, it is
+the page of a feed on its own, as `make feed` writes it."""
 import html
 import json
 import os
@@ -11,6 +13,7 @@ import sys
 CATEGORIES = ["General", "Games", "Radio", "Tools", "Media"]
 
 d = sys.argv[1]
+channel = sys.argv[2] if len(sys.argv) > 2 else None
 with open(os.path.join(d, "index.json")) as f:
     feed = json.load(f)
 shots = sorted(os.listdir(os.path.join(d, "screenshots")))
@@ -35,9 +38,21 @@ for c in groups:
     if len(groups) > 1:
         rows.append(f"<h2>{c}</h2>")
     rows += [entry(a, "h3" if len(groups) > 1 else "h2") for a in feed["apps"] if category(a) == c]
-print(f"""<!doctype html><meta charset="utf-8"><title>T48 apps</title>
+if channel == "testing":
+    title = "Apps for the open T48S firmware: Testing"
+    about = ("""<p>The <b>Testing</b> channel: new versions of apps, for people who want to try them before
+everyone gets them. To use it, add the address of this page's <a href="index.json">index.json</a>
+on the phone under Settings, Apps, Feeds. An app installed from this feed takes its updates from
+this feed. The stable feed is <a href="../">here</a>.</p>""")
+elif channel == "stable":
+    title = "Apps for the open T48S firmware"
+    about = """<p>New versions are tried first in the <a href="testing/">Testing</a> channel.</p>"""
+else:
+    title, about = "Apps for the open T48S firmware", ""
+print(f"""<!doctype html><meta charset="utf-8"><title>T48 apps{": Testing" if channel == "testing" else ""}</title>
 <style>body{{font-family:sans-serif;max-width:860px;margin:2em auto;padding:0 1em}}img{{margin:4px;border:1px solid #ccc}}code{{font-size:80%}}h2{{margin-top:1.6em;border-bottom:1px solid #ccc}}</style>
-<h1>Apps for the open T48S firmware</h1>
+<h1>{html.escape(title)}</h1>
 <p>The phone's app feed is <a href="index.json">index.json</a> at this address. Source:
 <a href="https://github.com/M0LTE/yealink-t48s-apps">M0LTE/yealink-t48s-apps</a>. Updated {html.escape(feed["generated"])}.</p>
+{about}
 {"".join(rows)}""")

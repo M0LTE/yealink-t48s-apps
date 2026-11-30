@@ -21,6 +21,26 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [M0LTE/yealink-t
 
 Every push to `main` builds the apps and publishes them at **https://m0lte.github.io/yealink-t48s-apps/**: `index.json` there is the phone's default app feed, with a `.t48app` package for each app beside it and a page for people. The format is in the SDK's README ([sdk/README.md](https://github.com/M0LTE/yealink-t48s/blob/main/sdk/README.md#packages-and-feeds) in the firmware repo).
 
+## The Testing channel
+
+New versions of apps go to the `testing` branch first. Every push to it publishes a second feed, **https://m0lte.github.io/yealink-t48s-apps/testing/index.json**, which nobody gets unless they add it on the phone under Settings, Apps, Feeds. Adding it is the opt in. A push to either branch publishes both feeds ([tools/channels.sh](tools/channels.sh)).
+
+- **To test an app:** a pull request into `testing`, with the app's `version` in `manifest.json` raised. Without a higher version the phone offers nothing new.
+- **Versions are numbers only**, as `1.3.0.1` or `1.2.90`: no `-beta` or `-rc`. The phone compares versions number by number and puts any suffix above the plain release, so `1.3.0-beta.1` would rank above `1.3.0`, and testers would never be offered the release.
+- **An app installed from the Testing feed** takes its updates from that feed only, and one installed from the stable feed from the stable feed only ([docs/apps.md](https://github.com/M0LTE/yealink-t48s/blob/main/docs/apps.md#feeds) in the firmware repo). To try the testing version of an app already on the phone, remove it and install it again from the Testing feed; to go back, the same from the stable feed.
+- **To promote an app**, copy its folder from `testing` to `main` whole, in a pull request into `main`:
+
+  ```
+  git switch -c promote-myapp origin/main
+  git restore --source=origin/testing --staged --worktree apps/myapp
+  git commit -m "myapp: 1.3.0 to stable"
+  ```
+
+  `git restore` takes files deleted on `testing` away too, which `git checkout testing -- apps/myapp` would not.
+- **Everything outside `apps/`** (the `Makefile`, `tools/`, CI) is changed on `main`, so both feeds are built the same way.
+- **`main` is merged into `testing`** after each promotion and each change outside `apps/`. The promoted folder is already the same on both, so the merge is clean.
+- A new app may start in `testing` and come to `main` when it is ready.
+
 ## Writing an app
 
 An app is a folder: a `manifest.json`, a 96 x 96 icon (`icon.ppm`, binary PPM) and one static ARM program that talks to the phone's shell over a socket. The shell gives it a screen buffer to draw in, and sends it keys, touches, its settings, and "you are paused" when the owner goes Home or a call comes in. [docs/app-protocol.md](https://github.com/M0LTE/yealink-t48s/blob/main/docs/app-protocol.md) is the full contract, including the manifest.
