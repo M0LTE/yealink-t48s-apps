@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds every app against the published SDK (never a checkout of the firmware
-# repo), runs each in the PC simulator, packs .t48app files and, on main,
-# publishes them with index.json on GitHub Pages: the phone's default feed.
+# repo), runs each in the PC simulator, packs .t48app files and, on main or
+# testing, publishes both channels on GitHub Pages (tools/channels.sh): main's
+# in main/, the phone's default feed (and a copy at the root for older firmware),
+# and testing's in testing/.
 name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, testing]
   pull_request:
   workflow_dispatch:
 
@@ -65,15 +67,23 @@ jobs:
             apps/*/build/*.png
           retention-days: 14
 
+      - name: Both channels
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'testing')
+        run: tools/channels.sh public
+
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'testing')
         with:
-          path: site/
+          path: public/
 
   pages:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'testing')
     runs-on: ubuntu-24.04
+    # main and testing each publish both channels: one deploy at a time
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
