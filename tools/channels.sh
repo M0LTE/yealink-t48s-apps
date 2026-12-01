@@ -1,7 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # channels.sh OUT: the published site, both channels, in OUT. Run by CI after
-# `make feed` on main or testing, with T48_SDK set.
+# `make feed` on main or testing, with T48_SDK set. Each branch is built with its
+# channel's SDK: T48_SDK_STABLE for main, T48_SDK_TESTING for testing (CI sets
+# both); either unset means T48_SDK.
 #   OUT/main/       the stable feed, from main: the phone's default
 #   OUT/            the same again, for firmware that has the old default
 #                   address built in. Kept for good: phones are not all updated
@@ -25,7 +27,8 @@ for b in main testing; do
         fi
         wt=$(mktemp -d)/$b
         git worktree add -q --detach "$wt" "origin/$b"
-        make -C "$wt" feed
+        if [ "$b" = main ]; then sdk=${T48_SDK_STABLE:-$T48_SDK}; else sdk=${T48_SDK_TESTING:-$T48_SDK}; fi
+        make -C "$wt" T48_SDK="$sdk" feed
         src=$wt/site
     fi
     cp -r "$src" "$out/$b"

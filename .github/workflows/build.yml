@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Builds every app against the published SDK (never a checkout of the firmware
-# repo), runs each in the PC simulator, packs .t48app files and, on main or
-# testing, publishes both channels on GitHub Pages (tools/channels.sh): main's
+# Builds every app against a published SDK (never a checkout of the firmware
+# repo): main with sdk-latest, testing with the firmware's testing SDK. Runs
+# each app in the PC simulator, packs .t48app files and, on main or testing,
+# publishes both channels on GitHub Pages (tools/channels.sh): main's
 # in main/, the phone's default feed (and a copy at the root for older firmware),
 # and testing's in testing/.
 name: build
@@ -20,8 +21,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # sdk-latest is rolling; put a firmware release tag (v...) here to pin one
-  SDK_TAG: sdk-latest
+  # Each channel's SDK, a release of the firmware repo. main and the stable feed:
+  # sdk-latest, rolling; put a firmware release tag (v...) here to pin one.
+  # testing and the Testing feed: system-latest, the firmware's testing channel,
+  # whose SDK is from the build testing phones run, so an app can use what the
+  # firmware's main has added before sdk-latest catches up.
+  SDK_STABLE: sdk-latest
+  SDK_TESTING: system-latest
   SDK_URL: https://github.com/M0LTE/yealink-t48s/releases/download
 
 jobs:
@@ -31,24 +37,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Which SDK
-        run: curl -fsSL -o sdk.sha256 "$SDK_URL/$SDK_TAG/t48s-sdk.tar.gz.sha256" && cat sdk.sha256
+      # Both SDKs: this branch builds with its own, and channels.sh builds the
+      # other branch with the other's
+      - name: Which SDKs
+        run: |
+          mkdir -p .sdk/stable .sdk/testing
+          curl -fsSL -o .sdk/stable/t48s-sdk.tar.gz.sha256 "$SDK_URL/$SDK_STABLE/t48s-sdk.tar.gz.sha256"
+          curl -fsSL -o .sdk/testing/t48s-sdk.tar.gz.sha256 "$SDK_URL/$SDK_TESTING/t48s-sdk.tar.gz.sha256"
+          cat .sdk/*/t48s-sdk.tar.gz.sha256
 
-      - name: SDK cache
-        id: sdk
+      - name: Stable SDK cache
         uses: actions/cache@v4
         with:
-          path: t48s-sdk.tar.gz
-          key: sdk-${{ hashFiles('sdk.sha256') }}
+          path: .sdk/stable/t48s-sdk.tar.gz
+          key: sdk-${{ hashFiles('.sdk/stable/t48s-sdk.tar.gz.sha256') }}
 
-      - name: SDK
+      - name: Testing SDK cache
+        uses: actions/cache@v4
+        with:
+          path: .sdk/testing/t48s-sdk.tar.gz
+          key: sdk-${{ hashFiles('.sdk/testing/t48s-sdk.tar.gz.sha256') }}
+
+      # testing, and pull requests into it, build with the testing SDK
+      - name: SDKs
         run: |
-          [ -f t48s-sdk.tar.gz ] || curl -fsSL -o t48s-sdk.tar.gz "$SDK_URL/$SDK_TAG/t48s-sdk.tar.gz"
-          sha256sum -c sdk.sha256
-          tar -C "$RUNNER_TEMP" -xzf t48s-sdk.tar.gz
-          "$RUNNER_TEMP/t48s-sdk/relocate-sdk.sh" >/dev/null
-          echo "T48_SDK=$RUNNER_TEMP/t48s-sdk" >> "$GITHUB_ENV"
-          cat "$RUNNER_TEMP/t48s-sdk/share/t48/VERSION"
+          for c in stable testing; do
+              if [ $c = stable ]; then tag=$SDK_STABLE; else tag=$SDK_TESTING; fi
+              [ -f .sdk/$c/t48s-sdk.tar.gz ] || curl -fsSL -o .sdk/$c/t48s-sdk.tar.gz "$SDK_URL/$tag/t48s-sdk.tar.gz"
+              (cd .sdk/$c && sha256sum -c t48s-sdk.tar.gz.sha256)
+              mkdir -p "$RUNNER_TEMP/$c"
+              tar -C "$RUNNER_TEMP/$c" -xzf .sdk/$c/t48s-sdk.tar.gz
+              "$RUNNER_TEMP/$c/t48s-sdk/relocate-sdk.sh" >/dev/null
+              echo "$c ($tag): $(cat "$RUNNER_TEMP/$c/t48s-sdk/share/t48/VERSION"), API level $(cat "$RUNNER_TEMP/$c/t48s-sdk/share/t48/api")"
+          done
+          echo "T48_SDK_STABLE=$RUNNER_TEMP/stable/t48s-sdk" >> "$GITHUB_ENV"
+          echo "T48_SDK_TESTING=$RUNNER_TEMP/testing/t48s-sdk" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_NAME" = testing ] || [ "${GITHUB_BASE_REF:-}" = testing ]; then c=testing; else c=stable; fi
+          echo "this branch builds with the $c SDK"
+          echo "T48_SDK=$RUNNER_TEMP/$c/t48s-sdk" >> "$GITHUB_ENV"
 
       - name: Build
         run: make all
