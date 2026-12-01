@@ -39,6 +39,7 @@ New versions of apps go to the `testing` branch first. Every push to it publishe
   ```
 
   `git restore` takes files deleted on `testing` away too, which `git checkout testing -- apps/myapp` would not.
+- **Each feed is built with its own SDK.** Stable, from `main`, with the firmware's `sdk-latest`. Testing, from `testing` and pull requests into it, with the SDK on the firmware's `system-latest`: the build its testing channel serves, from the newest commit to its `main`. So an app in testing can use an [API level](https://github.com/M0LTE/yealink-t48s/blob/main/docs/app-protocol.md) as soon as testing phones have it. An app that needs a level `sdk-latest` does not have yet stays in testing until it does: on `main` it would not build.
 - **Everything outside `apps/`** (the `Makefile`, `tools/`, CI) is changed on `main`, so both feeds are built the same way.
 - **`main` is merged into `testing`** after each promotion and each change outside `apps/`. The promoted folder is already the same on both, so the merge is clean.
 - A new app may start in `testing` and come to `main` when it is ready.
