@@ -7,12 +7,14 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [M0LTE/yealink-t
 | [hello](apps/hello) | General | The smallest useful app. Copy it to start your own. |
 | [waterfall](apps/waterfall) | Radio | Live receive waterfall and recent frames of a pdn-soundmodem station (GB7RDG unless you change its address). Tap a frame for its details. |
 | [links](apps/links) | Radio | A LinBPQ packet node at a glance: open links, sessions and neighbours (GB7RDG unless you change its address). |
+| [Serial loopback](apps/loopback) | Tools | Checks a USB serial adapter with TX joined to RX: sends the keys pressed and shows what comes back. |
 | [snake](apps/snake) | Games | The classic game: eat apples, grow, get faster. Keys or touch. |
 | [nes](apps/nes) | Games | Plays NES games, with sound. Two free ones come with it; more load from the data folder or a USB stick. |
 | [demo](apps/demo) | Media | Real-time 3D, a tunnel, plasma and a scroller, in the old demo style, with a chiptune made as it plays: what the phone can draw and play. |
 
 ![waterfall](apps/waterfall/screenshots/live.png)
 ![links](apps/links/screenshots/live.png)
+![Serial loopback](apps/loopback/screenshots/loop.png)
 ![snake](apps/snake/screenshots/playing.png)
 ![nes](apps/nes/screenshots/game.png)
 ![demo](apps/demo/screenshots/knot.png)
