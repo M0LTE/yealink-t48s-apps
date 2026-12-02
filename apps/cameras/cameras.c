@@ -34,6 +34,7 @@ struct cam {
     pthread_t th;
     /* under mu */
     int want, bw, bh, gen;     /* this thread to it: fetch, for a box this size */
+    int every;                 /* and this often, in ms */
     uint32_t *front, *back;    /* the picture last made, and the one being made */
     int fgen, fresh;
     int state;
@@ -44,7 +45,7 @@ struct cam {
 };
 
 static struct cam cams[MAXCAM];
-static int ncam, interval_ms = 1000, crop;
+static int ncam, interval_ms = 1000, interval_tiles = 1000, crop;   /* one camera, the tiles */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv;
 static int wake[2] = {-1, -1};
@@ -77,7 +78,7 @@ static void *worker(void *arg)
             pthread_mutex_lock(&mu);
             if (!c->want) pthread_cond_wait(&cv, &mu);
         }
-        int gen = c->gen, bw = c->bw, bh = c->bh;
+        int gen = c->gen, bw = c->bw, bh = c->bh, every = c->every;
         pthread_mutex_unlock(&mu);
 
         long long t0 = now_ms();
@@ -117,7 +118,7 @@ static void *worker(void *arg)
         if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
 
         /* until the next is due: the interval, or longer while it fails */
-        long long delay = interval_ms;
+        long long delay = every;
         if (fails) {
             delay = 2000LL << (fails > 4 ? 4 : fails - 1);
             if (delay > 20000) delay = 20000;
@@ -173,6 +174,7 @@ static void arrange(int running)
             c->bw = w, c->bh = h;
             c->want = want;
         }
+        c->every = view == FULL ? interval_ms : interval_tiles;
     }
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
@@ -476,6 +478,8 @@ int main(void)
     }
     interval_ms = atoi(t48_setting("interval", "1000"));
     if (interval_ms < INTERVAL_MIN) interval_ms = INTERVAL_MIN;
+    interval_tiles = atoi(t48_setting("interval_tiles", "1000"));
+    if (interval_tiles < INTERVAL_MIN) interval_tiles = INTERVAL_MIN;
     crop = !strcmp(t48_setting("fill", "false"), "true");
 
     if (ncam) {

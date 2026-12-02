@@ -13,7 +13,8 @@ The addresses are long, so they are easiest to paste in on the phone's web page 
 |---|---|---|
 | `cam1_name` to `cam4_name` | `Camera 1` to `Camera 4` | what the screen calls each camera |
 | `cam1_url` to `cam4_url` | empty | each camera's picture address: a URL that answers with a JPEG. A camera with none is left out |
-| `interval` | `1000` | a new picture every this many milliseconds, 100 or more. 125 asks for 8 a second |
+| `interval` | `1000` | one camera on the whole screen: a new picture every this many milliseconds, 100 or more. 125 asks for 8 a second |
+| `interval_tiles` | `1000` | the same for each camera in the tiles, where four share the phone's processor |
 | `fill` | off | fill each box, cutting the edges off the picture, rather than showing all of it with black bars |
 
 An address can be `http://` or `https://`, with a login in it as `http://user:password@host/path` (Basic or Digest, whichever the camera asks for), or the login in its query as Reolink's are:
