@@ -2,7 +2,7 @@
   "id": "cameras",
   "name": "CCTV",
   "version": "0.2.2",
-  "description": "Up to four network cameras: JPEG pictures in tiles, and an H.264 stream (RTSP) for one on the whole screen",
+  "description": "Up to 4 cameras: Tiled JPEGs, select one to open the H.264 stream (RTSP). Low resolution / FPS recommended.",
   "api": 6,
   "screen": "any",
   "exec": "cameras",
