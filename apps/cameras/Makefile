@@ -17,7 +17,7 @@ $(O)/arm/$(APP)/$(APP): LDLIBS += -lmbedtls -lmbedx509 -lmbedcrypto
 # FFmpeg's H.264 decoder and nothing else, for streams (rtsp:// addresses),
 # from its release: once for the phone, with its ARMv6 code (the ARM1176 has
 # no NEON), once for the simulator. LGPL-2.1-or-later: LICENSE.ffmpeg. Needs
-# curl and xz. The same build as apps/videotest.
+# curl and xz. Built on every core: CI makes it for each channel on each push.
 FFMPEG_VERSION = 8.0
 FFMPEG_SHA256 = b2751fccb6cc4c77708113cd78b561059b6fa904b24162fa0be2d60273d27b8e
 FFMPEG_SRC = $(O)/ffmpeg-$(FFMPEG_VERSION)
@@ -42,12 +42,12 @@ $(O)/ff-arm/lib/libavcodec.a: $(FFMPEG_SRC)/configure
 	cd $(O)/ff-arm-build && $(FFMPEG_SRC)/configure --prefix=$(O)/ff-arm $(FFMPEG_ONLY) \
 		--enable-cross-compile --cross-prefix=$(T48_SDK)/bin/arm-buildroot-linux-musleabi- \
 		--arch=arm --cpu=arm1176jzf-s --target-os=linux --disable-neon --disable-vfp --disable-armv6t2 >/dev/null
-	$(MAKE) -C $(O)/ff-arm-build install >/dev/null
+	$(MAKE) -j$$(nproc) -C $(O)/ff-arm-build install >/dev/null
 
 $(O)/ff-host/lib/libavcodec.a: $(FFMPEG_SRC)/configure
 	rm -rf $(O)/ff-host-build && mkdir -p $(O)/ff-host-build
 	cd $(O)/ff-host-build && $(FFMPEG_SRC)/configure --prefix=$(O)/ff-host $(FFMPEG_ONLY) --cc=$(HOST_CC) --disable-x86asm >/dev/null
-	$(MAKE) -C $(O)/ff-host-build install >/dev/null
+	$(MAKE) -j$$(nproc) -C $(O)/ff-host-build install >/dev/null
 
 $(O)/arm/$(APP)/$(APP): $(O)/ff-arm/lib/libavcodec.a
 $(O)/arm/$(APP)/$(APP): CFLAGS += -I$(O)/ff-arm/include
