@@ -54,7 +54,7 @@ struct fetcher {
     int qop_auth;
     unsigned nc;
 #ifdef CAM_TLS
-    int tls_made, tls_on, have_session, save_session;
+    int tls_made, tls_on, have_session, save_session, tls12;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
     mbedtls_entropy_context entropy;
@@ -361,7 +361,23 @@ static int open_conn(fetcher *f, char *err, size_t errn)
     if (tcp_connect(f, err, errn) < 0) return -1;
     if (f->scheme == 's') {
 #ifdef CAM_TLS
-        if (tls_start(f, err, errn) < 0) { fetch_close(f); return -1; }
+        if (tls_start(f, err, errn) < 0) {
+            fetch_close(f);
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
+            /* Cameras that speak only TLS 1.2 (Reolink's) answer a hello that
+             * also offers 1.3 by signing with RSA-PSS, which mbedTLS takes in
+             * 1.3 only (-0x6600). Offered 1.2 alone, they sign the older way. */
+            if (f->tls12 || !f->tls_made) return -1;
+            f->tls12 = 1;
+            mbedtls_ssl_conf_max_tls_version(&f->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+            mbedtls_ssl_session_reset(&f->ssl);
+            if (tcp_connect(f, err, errn) < 0) return -1;
+            if (tls_start(f, err, errn) < 0) { fetch_close(f); return -1; }
+            return 0;
+#else
+            return -1;
+#endif
+        }
 #else
         snprintf(err, errn, "No https in this build");
         fetch_close(f);
