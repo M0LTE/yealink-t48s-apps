@@ -1,0 +1,549 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* cameras: up to four network cameras, each shown by fetching its JPEG
+ * picture again and again (a snapshot address, not a video stream). Tiles
+ * for all of them, or one on the whole screen. Each camera has a thread that
+ * fetches (fetch.c), decodes and fits the picture to its box (picture.c);
+ * this thread only copies finished pictures to the screen. The addresses
+ * are settings, as they are long: typed on the phone's web page, or with the
+ * phone's keyboard in Settings, App settings. */
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include "fetch.h"
+#include "picture.h"
+#include "t48.h"
+
+#define MAXCAM 4
+#define GAP 2
+#define INTERVAL_MIN 100
+#define INFO_MS 5000
+#define TIMER_INFO 1
+
+enum { WAITING, SHOWING, FAILING };
+enum { GRID, FULL };
+
+struct cam {
+    char name[64], url[256];
+    fetcher *f;
+    picture *pic;
+    pthread_t th;
+    /* under mu */
+    int want, bw, bh, gen;     /* this thread to it: fetch, for a box this size */
+    uint32_t *front, *back;    /* the picture last made, and the one being made */
+    int fgen, fresh;
+    int state;
+    char msg[64];
+    int jw, jh, jscale;
+    long long times[8];        /* when the last pictures came, for the rate */
+    int ntimes, shown;         /* shown: there is a picture for this box */
+};
+
+static struct cam cams[MAXCAM];
+static int ncam, interval_ms = 1000, crop;
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv;
+static int wake[2] = {-1, -1};
+
+static t48_surface *s;
+static int small, touch;
+static int view = GRID, cur, ring, info, paused;
+static int full_shown;          /* pictures shown on the whole screen since full_since, for the log */
+static long long full_since;
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* ---------- each camera's thread ---------- */
+
+static void *worker(void *arg)
+{
+    struct cam *c = arg;
+    char err[64];
+    int fails = 0, last_state = -1;
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        while (!c->want) {
+            pthread_mutex_unlock(&mu);
+            fetch_close(c->f);   /* off the screen: no connection left open */
+            pthread_mutex_lock(&mu);
+            if (!c->want) pthread_cond_wait(&cv, &mu);
+        }
+        int gen = c->gen, bw = c->bw, bh = c->bh;
+        pthread_mutex_unlock(&mu);
+
+        long long t0 = now_ms();
+        unsigned char *jpg;
+        size_t len;
+        int jw = 0, jh = 0, sc = 0;
+        int r = fetch_get(c->f, &jpg, &len, err, sizeof err);
+        if (r == 0) r = picture_make(c->pic, jpg, len, c->back, bw, bh, crop, &jw, &jh, &sc, err, sizeof err);
+
+        pthread_mutex_lock(&mu);
+        if (r == 0) {
+            if (gen == c->gen) {
+                uint32_t *t = c->front;
+                c->front = c->back;
+                c->back = t;
+                c->fgen = gen;
+                c->state = SHOWING;
+                c->jw = jw, c->jh = jh, c->jscale = sc;
+                c->times[c->ntimes++ % 8] = now_ms();
+                c->shown = 1;
+                c->fresh = 1;
+            }
+            fails = 0;
+        } else if (c->want) {   /* not a fetch cut short by going off the screen */
+            c->state = FAILING;
+            snprintf(c->msg, sizeof c->msg, "%s", err);
+            c->fresh = 1;
+            fails++;
+        }
+        int st = c->state;
+        pthread_mutex_unlock(&mu);
+        if (st != last_state || (st == FAILING && fails == 1)) {
+            if (st == FAILING) fprintf(stderr, "cameras: %s: %s (%s)\n", c->name, err, fetch_where(c->f));
+            else if (st == SHOWING) fprintf(stderr, "cameras: %s: %d x %d pictures (%s)\n", c->name, jw, jh, fetch_where(c->f));
+            last_state = st;
+        }
+        if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
+
+        /* until the next is due: the interval, or longer while it fails */
+        long long delay = interval_ms;
+        if (fails) {
+            delay = 2000LL << (fails > 4 ? 4 : fails - 1);
+            if (delay > 20000) delay = 20000;
+        }
+        long long due = t0 + delay;
+        pthread_mutex_lock(&mu);
+        while (c->want && c->gen == gen) {
+            long long left = due - now_ms();
+            if (left <= 0) break;
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            ts.tv_sec += left / 1000;
+            ts.tv_nsec += (left % 1000) * 1000000;
+            if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&cv, &mu, &ts);
+        }
+        pthread_mutex_unlock(&mu);
+    }
+    return NULL;
+}
+
+/* ---------- where things go ---------- */
+
+static int cols(void) { return ncam > 1 ? 2 : 1; }
+static int rows(void) { return ncam > 2 ? 2 : 1; }
+
+/* the box camera (or empty slot) i fills now */
+static void box(int i, int *x, int *y, int *w, int *h)
+{
+    if (view == FULL) { *x = 0, *y = 0, *w = s->w, *h = s->h; return; }
+    int c = cols(), r = rows();
+    int tw = (s->w - GAP * (c - 1)) / c, th = (s->h - GAP * (r - 1)) / r;
+    *x = (i % c) * (tw + GAP);
+    *y = (i / c) * (th + GAP);
+    *w = tw;
+    *h = th;
+}
+
+static int visible(int i) { return view == GRID ? 1 : i == cur; }
+
+/* tell the threads what is on the screen now */
+static void arrange(int running)
+{
+    pthread_mutex_lock(&mu);
+    for (int i = 0; i < ncam; i++) {
+        struct cam *c = &cams[i];
+        int x, y, w, h;
+        box(i, &x, &y, &w, &h);
+        int want = running && visible(i);
+        if (w != c->bw || h != c->bh || want != c->want) {
+            if (w != c->bw || h != c->bh) { c->gen++; c->shown = 0; }
+            c->ntimes = 0;   /* the rate from now: not counting the time it was off the screen */
+            c->bw = w, c->bh = h;
+            c->want = want;
+        }
+    }
+    pthread_cond_broadcast(&cv);
+    pthread_mutex_unlock(&mu);
+    if (!running)
+        for (int i = 0; i < ncam; i++) fetch_abort(cams[i].f);
+}
+
+/* ---------- drawing ---------- */
+
+
+static const uint32_t INK = T48_RGB(244, 243, 238), DIM = T48_RGB(163, 162, 153);
+
+static uint32_t lamp_colour(int state)
+{
+    const t48_theme *th = t48_theme_now();
+    return state == SHOWING ? th->good : state == FAILING ? th->bad : th->accent;
+}
+
+static double rate(const struct cam *c)
+{
+    int n = c->ntimes < 8 ? c->ntimes : 8;
+    if (n < 2) return 0;
+    long long newest = c->times[(c->ntimes - 1) % 8], oldest = c->times[(c->ntimes - n) % 8];
+    return newest > oldest ? (n - 1) * 1000.0 / (newest - oldest) : 0;
+}
+
+static void wrap(int x, int y, int maxw, const t48_font *f, uint32_t colour, const char *text)
+{
+    char line[256] = "", word[128];
+    for (const char *p = text; *p;) {
+        size_t n = strcspn(p, " ");
+        snprintf(word, sizeof word, "%.*s", (int)n, p);
+        p += n;
+        while (*p == ' ') p++;
+        char next[400];
+        snprintf(next, sizeof next, "%s%s%s", line, line[0] ? " " : "", word);
+        if (line[0] && t48_text_width(f, next) > maxw) {
+            t48_text(s, x, y, f, colour, line);
+            y += f->height + 4;
+            snprintf(line, sizeof line, "%s", word);
+        } else snprintf(line, sizeof line, "%s", next);
+    }
+    if (line[0]) t48_text(s, x, y, f, colour, line);
+}
+
+static void draw_none(void)
+{
+    const t48_theme *th = t48_theme_now();
+    t48_ui_clear(s, th->bg);
+    t48_ui_header(s, "Cameras", touch, 0);
+    int m = small ? 12 : 24, y = t48_ui_head_h() + (small ? 12 : 24);
+    t48_text(s, m, y, &t48_font_bold, th->text, "No cameras set");
+    y += t48_font_bold.height + (small ? 8 : 14);
+    wrap(m, y, s->w - 2 * m, &t48_font_normal, th->dim,
+         "Add up to four picture addresses, each a URL that answers with a JPEG, in the app's settings: "
+         "on the phone in Settings, App settings, Cameras, or on its web page under Apps, Cameras, Settings.");
+    if (t48_has_softkeys()) {
+        static const char *const label[4] = {NULL, NULL, NULL, "Close"};
+        t48_ui_softkeys(s, label, NULL);
+    }
+    t48_damage_all();
+}
+
+/* camera i's picture, or why there is none, in its box; its name over it in the tiles */
+static void draw_cam(int i)
+{
+    struct cam *c = &cams[i];
+    int x, y, w, h;
+    box(i, &x, &y, &w, &h);
+    const t48_font *f = small ? &t48_font_small : &t48_font_bold;
+    pthread_mutex_lock(&mu);
+    int have = c->shown && c->fgen == c->gen;
+    int state = c->state;
+    char msg[64];
+    snprintf(msg, sizeof msg, "%s", c->msg);
+    if (have) t48_blit(s, x, y, c->front, w, h, w);
+    pthread_mutex_unlock(&mu);
+    if (!have) {
+        t48_fill(s, x, y, w, h, T48_RGB(0, 0, 0));
+        int cy = y + h / 2 - t48_font_normal.height;
+        if (state == FAILING) {
+            t48_text_centre(s, x + w / 2, cy, &t48_font_bold, lamp_colour(FAILING), msg);
+            t48_text_centre(s, x + w / 2, cy + t48_font_bold.height + 6, f == &t48_font_small ? f : &t48_font_normal, DIM, "Trying again");
+        } else t48_text_centre(s, x + w / 2, cy, &t48_font_normal, DIM, "Waiting for a picture");
+    }
+    if (view == GRID) {
+        char cap[140];
+        if (state == FAILING && have) snprintf(cap, sizeof cap, "%s: %s", c->name, msg);
+        else snprintf(cap, sizeof cap, "%s", c->name);
+        int pad = small ? 5 : 8, lh = f->height + pad, lw = t48_text_width(f, cap) + lh + pad;
+        if (lw > w) lw = w;
+        t48_fill_alpha(s, x, y + h - lh, lw, lh, T48_RGB(0, 0, 0), 170);
+        int ls = f->height / 2;
+        t48_fill(s, x + pad, y + h - lh + (lh - ls) / 2, ls, ls, lamp_colour(state));
+        t48_text_fit(s, x + pad + ls + pad, y + h - lh + pad / 2, lw - ls - 3 * pad, f, INK, cap);
+        if (ring && i == cur) {
+            for (int k = 0; k < 3; k++) t48_rect(s, x + k, y + k, w - 2 * k, h - 2 * k, INK);
+        }
+    }
+    t48_damage(x, y, w, h);
+}
+
+static void draw_empty(int i)
+{
+    int x, y, w, h;
+    box(i, &x, &y, &w, &h);
+    t48_fill(s, x, y, w, h, t48_theme_now()->panel);
+    t48_damage(x, y, w, h);
+}
+
+static int btn_y(void) { return s->h - 16 - 56; }
+
+/* over the one camera: its name, how it is doing, and on a touch screen a way about */
+static void draw_info(void)
+{
+    struct cam *c = &cams[cur];
+    int hh = t48_ui_head_h(), m = small ? 10 : 24;
+    char line[160], where[24];
+    t48_fill_alpha(s, 0, 0, s->w, hh, T48_RGB(0, 0, 0), 205);
+    int x = m;
+    if (touch) {
+        t48_ui_chevron(s, x + 5, hh / 2, 8, -1, 3, INK);
+        x += 26;
+    }
+    const t48_font *nf = small ? &t48_font_bold : &t48_font_head;
+    x = t48_text(s, x, (hh - nf->height) / 2, nf, INK, c->name) + (small ? 10 : 16);
+    pthread_mutex_lock(&mu);
+    int state = c->state;
+    double fps = rate(c);
+    if (state == FAILING) snprintf(line, sizeof line, "%s", c->msg);
+    else if (!c->shown) snprintf(line, sizeof line, "Waiting for a picture");
+    else {
+        static const char *const part[4] = {"", ", read at 1/2", ", read at 1/4", ", read at 1/8"};
+        char r[32] = "";
+        if (c->ntimes >= 2) snprintf(r, sizeof r, small ? "%.1f a second" : ": %.1f a second", fps);
+        if (small && r[0]) snprintf(line, sizeof line, "%s", r);
+        else if (small) snprintf(line, sizeof line, "Every %d ms", interval_ms);
+        else snprintf(line, sizeof line, "Every %d ms%s, %d x %d%s", interval_ms, r, c->jw, c->jh, part[c->jscale & 3]);
+    }
+    pthread_mutex_unlock(&mu);
+    where[0] = 0;
+    if (ncam > 1) snprintf(where, sizeof where, "%d of %d", cur + 1, ncam);
+    int rw = where[0] ? t48_text_width(&t48_font_normal, where) + m : 0;
+    const t48_font *sf = small ? &t48_font_small : &t48_font_normal;
+    int ls = sf->height / 2;
+    t48_fill(s, x, (hh - ls) / 2, ls, ls, lamp_colour(state));
+    t48_text_fit(s, x + ls + 8, (hh - sf->height) / 2, s->w - x - ls - 8 - rw - m, sf, state == FAILING ? lamp_colour(FAILING) : DIM, line);
+    if (rw) t48_text_right(s, s->w - m, (hh - t48_font_normal.height) / 2, &t48_font_normal, DIM, where);
+    t48_damage(0, 0, s->w, hh);
+    if (touch && ncam > 1) {
+        int bw = (s->w - 32 - 20) / 3, by = btn_y();
+        t48_ui_btn(s, 16, by, bw, 56, "Previous", T48_UI_PLAIN);
+        t48_ui_btn(s, 16 + bw + 10, by, bw, 56, "Tiles", T48_UI_PLAIN);
+        t48_ui_btn(s, 16 + 2 * (bw + 10), by, bw, 56, "Next", T48_UI_PLAIN);
+        t48_damage(0, by, s->w, 56);
+    }
+}
+
+static void draw_all(void)
+{
+    if (!ncam) { draw_none(); return; }
+    if (paused) return;
+    if (view == FULL) {   /* the picture's box is the whole screen */
+        draw_cam(cur);
+        if (info) draw_info();
+        return;
+    }
+    t48_fill(s, 0, 0, s->w, s->h, T48_RGB(0, 0, 0));
+    t48_damage_all();
+    for (int i = 0; i < cols() * rows(); i++) {
+        if (i < ncam) draw_cam(i);
+        else draw_empty(i);
+    }
+}
+
+/* ---------- what the owner does ---------- */
+
+/* how one camera did on the whole screen, for the log when it leaves it */
+static void full_report(void)
+{
+    if (view != FULL || !ncam) return;
+    long long t = now_ms() - full_since;
+    if (t > 2000 && full_shown > 1)
+        fprintf(stderr, "cameras: %s: %d pictures in %.1f s on the whole screen, %.1f a second\n", cams[cur].name, full_shown,
+                t / 1000.0, full_shown * 1000.0 / t);
+    full_shown = 0;
+    full_since = now_ms();
+}
+
+static void show_info(int on)
+{
+    info = on;
+    t48_timer(TIMER_INFO, on ? INFO_MS : 0, 0);
+}
+
+static void go_full(int i)
+{
+    full_shown = 0;
+    full_since = now_ms();
+    view = FULL;
+    cur = i;
+    show_info(1);
+    arrange(1);
+    draw_all();
+}
+
+static void go_grid(void)
+{
+    full_report();
+    view = GRID;
+    show_info(0);
+    arrange(1);
+    draw_all();
+}
+
+static void step(int d)
+{
+    full_report();
+    cur = (cur + d + ncam) % ncam;
+    show_info(1);
+    arrange(1);
+    draw_all();
+}
+
+/* 1: leave the app */
+static int on_key(int key)
+{
+    if (!ncam) return key == T48_KEY_BACK || key == T48_KEY_SOFT4;
+    if (key == T48_KEY_BACK) {
+        if (view == FULL && ncam > 1) { go_grid(); return 0; }
+        return 1;
+    }
+    if (view == GRID) {
+        int c = cols(), n = cols() * rows(), was = cur;
+        if (key == T48_KEY_LEFT && cur % c) cur--;
+        else if (key == T48_KEY_RIGHT && cur % c < c - 1 && cur + 1 < ncam) cur++;
+        else if (key == T48_KEY_UP && cur >= c) cur -= c;
+        else if (key == T48_KEY_DOWN && cur + c < n && cur + c < ncam) cur += c;
+        else if (key == T48_KEY_OK) { go_full(cur); return 0; }
+        if (!ring || was != cur) {
+            ring = 1;
+            draw_cam(was);
+            draw_cam(cur);
+        }
+        return 0;
+    }
+    if (key == T48_KEY_LEFT && ncam > 1) step(-1);
+    else if (key == T48_KEY_RIGHT && ncam > 1) step(1);
+    else if (key == T48_KEY_OK) {
+        show_info(!info);
+        draw_all();
+    }
+    return 0;
+}
+
+static int on_tap(int x, int y)
+{
+    if (!ncam) return y < t48_ui_head_h() && x < 130;
+    if (view == GRID) {
+        for (int i = 0; i < ncam; i++) {
+            int bx, by, bw, bh;
+            box(i, &bx, &by, &bw, &bh);
+            if (x >= bx && x < bx + bw && y >= by && y < by + bh) { go_full(i); break; }
+        }
+        return 0;
+    }
+    if (!info) { show_info(1); draw_all(); return 0; }
+    if (y < t48_ui_head_h() && x < 130) return on_key(T48_KEY_BACK);
+    if (ncam > 1 && y >= btn_y() && y < btn_y() + 56) {
+        int bw = (s->w - 32 - 20) / 3, k = (x - 16) / (bw + 10);
+        if (k == 0) step(-1);
+        else if (k == 1) go_grid();
+        else step(1);
+        return 0;
+    }
+    show_info(0);
+    draw_all();
+    return 0;
+}
+
+int main(void)
+{
+    if (t48_app_init() < 0) return 1;
+    s = t48_screen();
+    small = t48_ui_is_small();
+    touch = t48_has_touch();
+    ring = !touch;   /* without touch the arrows are the way about: show where they are */
+
+    for (int i = 0; i < MAXCAM; i++) {
+        char key[16], def[16];
+        snprintf(key, sizeof key, "cam%d_url", i + 1);
+        const char *url = t48_setting(key, "");
+        while (*url == ' ') url++;
+        if (!*url) continue;
+        struct cam *c = &cams[ncam++];
+        snprintf(c->url, sizeof c->url, "%s", url);
+        snprintf(key, sizeof key, "cam%d_name", i + 1);
+        snprintf(def, sizeof def, "Camera %d", i + 1);
+        const char *name = t48_setting(key, def);
+        snprintf(c->name, sizeof c->name, "%s", *name ? name : def);
+    }
+    interval_ms = atoi(t48_setting("interval", "1000"));
+    if (interval_ms < INTERVAL_MIN) interval_ms = INTERVAL_MIN;
+    crop = !strcmp(t48_setting("fill", "false"), "true");
+
+    if (ncam) {
+        pthread_condattr_t ca;
+        pthread_condattr_init(&ca);
+        pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+        pthread_cond_init(&cv, &ca);
+        if (pipe2(wake, O_NONBLOCK | O_CLOEXEC) < 0) return 1;
+        t48_watch_fd(wake[0], 0);
+        size_t px = (size_t)s->w * s->h;
+        for (int i = 0; i < ncam; i++) {
+            struct cam *c = &cams[i];
+            c->f = fetch_new(c->url);
+            c->pic = picture_new();
+            c->front = malloc(px * 4);
+            c->back = malloc(px * 4);
+            if (!c->f || !c->pic || !c->front || !c->back) return 1;
+            pthread_create(&c->th, NULL, worker, c);
+        }
+    }
+    if (ncam == 1) { view = FULL; info = 1; t48_timer(TIMER_INFO, INFO_MS, 0); full_since = now_ms(); }
+    arrange(1);
+    draw_all();
+
+    t48_event ev;
+    while (t48_poll(&ev, -1) >= 0) {
+        switch (ev.type) {
+        case T48_EV_FD: {
+            char b[64];
+            while (read(wake[0], b, sizeof b) > 0) {}
+            for (int i = 0; i < ncam; i++) {
+                pthread_mutex_lock(&mu);
+                int fresh = cams[i].fresh;
+                cams[i].fresh = 0;
+                pthread_mutex_unlock(&mu);
+                if (fresh && visible(i) && !paused) {
+                    draw_cam(i);
+                    if (view == FULL && info) draw_info();
+                    if (view == FULL) full_shown++;
+                }
+            }
+            break;
+        }
+        case T48_EV_TIMER:
+            if (ev.id == TIMER_INFO && info) { info = 0; draw_all(); }
+            break;
+        case T48_EV_KEY:
+            if (ev.state && on_key(ev.key)) { full_report(); return 0; }
+            break;
+        case T48_EV_TOUCH:
+            if (ev.state == T48_TOUCH_UP && on_tap(ev.x, ev.y)) return 0;
+            break;
+        case T48_EV_PAUSE:
+            arrange(0);   /* every connection closed */
+            paused = 1;   /* no drawing until RESUME; the shell keeps the last picture */
+            t48_paused();
+            break;
+        case T48_EV_RESUME:
+            paused = 0;
+            arrange(1);
+            draw_all();
+            break;
+        case T48_EV_THEME:
+            draw_all();
+            break;
+        case T48_EV_QUIT:
+            return 0;
+        }
+    }
+    return 0;
+}

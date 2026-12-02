@@ -135,9 +135,26 @@ def snake():
     save(im.resize((S, S), Image.LANCZOS), "snake")
 
 
+def cameras():
+    im = Image.new("RGB", (S, S), BG)
+    d = ImageDraw.Draw(im)
+    # four tiles, as the app shows them
+    for i, c in enumerate([(70, 100, 130), (95, 120, 70), (140, 105, 80), (60, 64, 72)]):
+        x, y = 10 + (i % 2) * 40, 12 + (i // 2) * 36
+        d.rectangle((x, y, x + 36, y + 32), fill=c)
+    # a camera over them
+    d.rounded_rectangle((22, 34, 66, 62), 6, fill=(232, 236, 242))
+    d.polygon([(66, 42), (80, 34), (80, 62), (66, 54)], fill=(232, 236, 242))
+    d.ellipse((34, 38, 54, 58), fill=BG)
+    d.ellipse((39, 43, 49, 53), fill=(255, 176, 60))
+    d.ellipse((58, 37, 62, 41), fill=(53, 208, 127))
+    save(im, "cameras")
+
+
 hello()
 waterfall()
 links()
 demo()
 nes()
 snake()
+cameras()

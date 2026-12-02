@@ -1,0 +1,24 @@
+{
+  "id": "cameras",
+  "name": "Cameras",
+  "version": "0.1.0",
+  "description": "Up to four network cameras, from their JPEG picture addresses: tiles or one on the whole screen",
+  "api": 6,
+  "screen": "any",
+  "exec": "cameras",
+  "icon": "icon.ppm",
+  "category": "Media",
+  "permissions": ["network"],
+  "settings": [
+    { "key": "cam1_name", "label": "Camera 1 name", "type": "text", "default": "Camera 1" },
+    { "key": "cam1_url", "label": "Camera 1 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam2_name", "label": "Camera 2 name", "type": "text", "default": "Camera 2" },
+    { "key": "cam2_url", "label": "Camera 2 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam3_name", "label": "Camera 3 name", "type": "text", "default": "Camera 3" },
+    { "key": "cam3_url", "label": "Camera 3 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam4_name", "label": "Camera 4 name", "type": "text", "default": "Camera 4" },
+    { "key": "cam4_url", "label": "Camera 4 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "interval", "label": "New picture every (ms, 100 or more)", "type": "number", "default": "1000" },
+    { "key": "fill", "label": "Fill the screen, cutting the edges", "type": "bool", "default": "false" }
+  ]
+}
