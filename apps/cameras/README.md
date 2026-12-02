@@ -1,4 +1,4 @@
-# Cameras
+# CCTV
 
 Up to four network cameras on the phone's screen, as tiles or one at a time on the whole screen. In the tiles each camera is shown by fetching its JPEG picture address again and again, which works with any camera that has one (most ONVIF cameras do, as do Reolink, Hikvision and Dahua). A camera on the whole screen plays its H.264 stream (RTSP) instead, if it has a stream address, and falls back to its pictures if the stream fails.
 
@@ -8,7 +8,7 @@ Up to four network cameras on the phone's screen, as tiles or one at a time on t
 
 ## Settings
 
-The addresses are long, so they are easiest to paste in on the phone's web page (Apps, Cameras, Settings). They can also be typed on the phone, with its keyboard, in Settings, App settings, Cameras.
+The addresses are long, so they are easiest to paste in on the phone's web page (Apps, CCTV, Settings). They can also be typed on the phone, with its keyboard, in Settings, App settings, CCTV.
 
 | Setting | Default | |
 |---|---|---|
@@ -37,7 +37,7 @@ Use a camera's second (sub) stream, at about 640 x 480: the phone decodes H.264 
 ## Use
 
 - **Tiles:** one box per camera. Touch one, or pick it with the arrows and press OK, to have it on the whole screen. A lamp by each name: green, pictures coming; red, the last fetch failed (why is written over the picture); amber, waiting for the first.
-- **The whole screen:** a camera with a stream address plays its stream; its tile's picture is shown bigger until the stream's first key picture comes, up to the camera's key picture interval. A touch or OK shows the camera's name, whether it is the stream or pictures (and how often they are asked), how many pictures a second are coming, and their size, for 5 seconds. If the stream fails it says why, shows pictures, and tries the stream again every 20 seconds. Previous, Tiles and Next (or left and right) move about. X goes back to the tiles, and from the tiles X closes the app.
+- **The whole screen:** a camera with a stream address plays its stream; its tile's picture is shown bigger until the stream's first key picture comes, up to the camera's key picture interval. A touch or OK shows the camera's name, whether it is the stream or pictures (and how often they are asked), how many pictures a second are coming, and their size, for 5 seconds. If the stream fails it says why, shows pictures, and tries the stream again after 2 seconds, then less often, every 20 seconds at most. Previous, Tiles and Next (or left and right) move about. X goes back to the tiles, and from the tiles X closes the app.
 - **On a T46S** the same with the arrows, OK and X, on its own 480 x 272 screen.
 
 Only the cameras on the screen are fetched: on the whole screen, just the one. Each keeps its connection open between pictures, and nothing is fetched while the app is off the screen. A stream is played over TCP (RTP inside the RTSP connection), video only, and ended when its camera leaves the whole screen.
@@ -67,11 +67,12 @@ Only the addresses in its settings, while it is on the screen.
 
 ## Tests
 
-`make check` runs three sets in the simulator:
+`make check` runs four sets in the simulator:
 
 - `tests/`: no cameras set.
 - `tests/pictures`: four cameras, from files and from a small web server the test starts, one refusing; and a stream from a small RTSP server (`rtsp-server.py`, with a Digest login and an audio track to skip), and one whose stream refuses.
 - `tests/small`: four cameras from files on a T46S's screen, one of them a grey 4:3 picture.
+- `tests/single`: one camera, which opens on the whole screen and plays its stream.
 
 The test pictures are drawings made for these tests; the test stream (`stream.h264`) is FFmpeg's test pattern, made with `ffmpeg -f lavfi -i testsrc2=size=640x480:rate=7 -t 8 -c:v libx264 -profile:v high -bf 0 -g 28 -b:v 300k -f h264`.
 

@@ -26,7 +26,7 @@
 #define INTERVAL_MIN 100
 #define INFO_MS 5000
 #define TIMER_INFO 1
-#define STREAM_RETRY_MS 20000
+#define STREAM_RETRY_MS 20000   /* the longest wait before trying a failed stream again */
 
 enum { WAITING, SHOWING, FAILING };
 enum { GRID, FULL };
@@ -148,6 +148,7 @@ static void *worker(void *arg)
     char err[64];
     int fails = 0, last_state = -1;
     long long stream_retry = 0;
+    int stream_fails = 0;
     for (;;) {
         pthread_mutex_lock(&mu);
         while (!c->want) {
@@ -157,14 +158,17 @@ static void *worker(void *arg)
             if (!c->want) pthread_cond_wait(&cv, &mu);
         }
         int gen = c->gen, bw = c->bw, bh = c->bh, every = c->every, stream = c->stream;
-        if (!stream) stream_retry = 0;   /* a fresh try the next time it is opened */
+        if (!stream) stream_retry = 0, stream_fails = 0;   /* a fresh try the next time it is opened */
         pthread_mutex_unlock(&mu);
 
         if (stream && now_ms() >= stream_retry) {
             int r = run_stream(c, gen, bw, bh, err, sizeof err);
-            if (r == 0) continue;   /* told to stop: see what is wanted now */
+            if (r == 0) { stream_fails = 0; continue; }   /* told to stop: see what is wanted now */
             fprintf(stderr, "cameras: %s: %s (%s)\n", c->name, err, rtsp_where(c->rt));
-            stream_retry = now_ms() + STREAM_RETRY_MS;
+            /* again after 2 s, then 4, 8, 16 and 20 */
+            long long wait = 2000LL << (stream_fails < 4 ? stream_fails : 4);
+            stream_fails++;
+            stream_retry = now_ms() + (wait < STREAM_RETRY_MS ? wait : STREAM_RETRY_MS);
             pthread_mutex_lock(&mu);
             snprintf(c->smsg, sizeof c->smsg, "%s", err);
             c->fresh = 1;
@@ -335,13 +339,13 @@ static void draw_none(void)
 {
     const t48_theme *th = t48_theme_now();
     t48_ui_clear(s, th->bg);
-    t48_ui_header(s, "Cameras", touch, 0);
+    t48_ui_header(s, "CCTV", touch, 0);
     int m = small ? 12 : 24, y = t48_ui_head_h() + (small ? 12 : 24);
     t48_text(s, m, y, &t48_font_bold, th->text, "No cameras set");
     y += t48_font_bold.height + (small ? 8 : 14);
     wrap(m, y, s->w - 2 * m, &t48_font_normal, th->dim,
          "Add up to four picture addresses, each a URL that answers with a JPEG, in the app's settings: "
-         "on the phone in Settings, App settings, Cameras, or on its web page under Apps, Cameras, Settings.");
+         "on the phone in Settings, App settings, CCTV, or on its web page under Apps, CCTV, Settings.");
     if (t48_has_softkeys()) {
         static const char *const label[4] = {NULL, NULL, NULL, "Close"};
         t48_ui_softkeys(s, label, NULL);

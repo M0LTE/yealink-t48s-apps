@@ -10,14 +10,14 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [M0LTE/yealink-t
 | [snake](apps/snake) | Games | The classic game: eat apples, grow, get faster. Keys or touch. |
 | [nes](apps/nes) | Games | Plays NES games, with sound. Two free ones come with it; more load from the data folder or a USB stick. |
 | [demo](apps/demo) | Media | Real-time 3D, a tunnel, plasma and a scroller, in the old demo style, with a chiptune made as it plays: what the phone can draw and play. |
-| [Cameras](apps/cameras) | Media | Up to four network cameras: their JPEG pictures in tiles, and one camera's H.264 stream (RTSP) on the whole screen. |
+| [CCTV](apps/cameras) | Media | Up to four network cameras: their JPEG pictures in tiles, and one camera's H.264 stream (RTSP) on the whole screen. |
 
 ![waterfall](apps/waterfall/screenshots/live.png)
 ![links](apps/links/screenshots/live.png)
 ![snake](apps/snake/screenshots/playing.png)
 ![nes](apps/nes/screenshots/game.png)
 ![demo](apps/demo/screenshots/knot.png)
-![Cameras](apps/cameras/screenshots/tiles.png)
+![CCTV](apps/cameras/screenshots/tiles.png)
 
 ## The feed
 

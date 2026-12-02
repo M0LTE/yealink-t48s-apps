@@ -136,18 +136,18 @@ def snake():
 
 
 def cameras():
-    im = Image.new("RGB", (S, S), BG)
+    # CCTV: a video camera with a person in it, as Material's "Video Camera
+    # Front", white on dark blue; drawn four times over and scaled down smooth
+    k = 4
+    blue, white = (18, 42, 94), (244, 246, 250)
+    im = Image.new("RGB", (S * k, S * k), blue)
     d = ImageDraw.Draw(im)
-    # four tiles, as the app shows them
-    for i, c in enumerate([(70, 100, 130), (95, 120, 70), (140, 105, 80), (60, 64, 72)]):
-        x, y = 10 + (i % 2) * 40, 12 + (i // 2) * 36
-        d.rectangle((x, y, x + 36, y + 32), fill=c)
-    # a camera over them
-    d.rounded_rectangle((22, 34, 66, 62), 6, fill=(232, 236, 242))
-    d.polygon([(66, 42), (80, 34), (80, 62), (66, 54)], fill=(232, 236, 242))
-    d.ellipse((34, 38, 54, 58), fill=BG)
-    d.ellipse((39, 43, 49, 53), fill=(255, 176, 60))
-    d.ellipse((58, 37, 62, 41), fill=(53, 208, 127))
+    d.rounded_rectangle((14 * k, 26 * k, 66 * k, 70 * k), 7 * k, fill=white)         # the body
+    d.polygon([(66 * k, 41 * k), (84 * k, 30 * k), (84 * k, 66 * k), (66 * k, 55 * k)], fill=white)   # the lens
+    d.ellipse((33 * k, 33 * k, 47 * k, 47 * k), fill=blue)                            # the head
+    d.pieslice((26 * k, 50 * k, 54 * k, 78 * k), 180, 360, fill=blue)                 # the shoulders
+    d.rectangle((26 * k, 63 * k, 54 * k, 64 * k), fill=blue)
+    im = im.resize((S, S), Image.LANCZOS)
     save(im, "cameras")
 
 

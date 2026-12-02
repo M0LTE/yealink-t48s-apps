@@ -59,14 +59,14 @@ $(O)/host/$(APP)/$(APP): LDLIBS += $(addprefix $(O)/ff-host/,$(FF_LIBS))
 # with cameras: pictures from files and from a small web server, on the
 # T48S's screen (tests/pictures) and on a T46S's (tests/small). Each folder's
 # cameras.conf.in has @DIR@ for the folder itself.
-check: check-pictures check-small
-check-pictures check-small: $(O)/host/$(APP)/$(APP)
+check: check-pictures check-small check-single
+check-pictures check-small check-single: $(O)/host/$(APP)/$(APP)
 	@d=tests/$(patsubst check-%,%,$@); model='$(if $(filter check-small,$@),--model t46s)'; \
 	for t in $$d/*.script; do echo "== $$t"; rm -rf $(O)/sim; mkdir -p $(O)/sim/apps; \
 		sed "s#@DIR@#$(CURDIR)/tests/pictures#g" $$d/cameras.conf.in > $(O)/sim/apps/cameras.conf; \
 		$(SIM) $$model --app $(APP) --script $$t || exit 1; done
 
-.PHONY: check-pictures check-small
+.PHONY: check-pictures check-small check-single
 
 # how fast one camera can be, run by hand on the phone (see bench.c)
 bench: $(O)/arm/cameras-bench
