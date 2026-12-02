@@ -64,6 +64,10 @@ static int wake[2] = {-1, -1};
 static t48_surface *s;
 static int small, touch;
 static int view = GRID, cur, ring, info, paused;
+/* Each screen is drawn whole, off the screen, and shown in one go (flipped), so
+ * the menu over a picture never flashes off between the picture and the menu
+ * being drawn. A shell too old to flip gets damage as before. */
+static int flipping;
 static int full_shown;          /* pictures shown on the whole screen since full_since, for the log */
 static long long full_since;
 
@@ -299,6 +303,11 @@ static void arrange(int running)
 
 /* ---------- drawing ---------- */
 
+static void damage(int x, int y, int w, int h)
+{
+    if (!flipping) t48_damage(x, y, w, h);   /* a damage would take the screen back from flipping */
+}
+
 
 static const uint32_t INK = T48_RGB(244, 243, 238), DIM = T48_RGB(163, 162, 153);
 
@@ -306,14 +315,6 @@ static uint32_t lamp_colour(int state)
 {
     const t48_theme *th = t48_theme_now();
     return state == SHOWING ? th->good : state == FAILING ? th->bad : th->accent;
-}
-
-static double rate(const struct cam *c)
-{
-    int n = c->ntimes < 8 ? c->ntimes : 8;
-    if (n < 2) return 0;
-    long long newest = c->times[(c->ntimes - 1) % 8], oldest = c->times[(c->ntimes - n) % 8];
-    return newest > oldest ? (n - 1) * 1000.0 / (newest - oldest) : 0;
 }
 
 static void wrap(int x, int y, int maxw, const t48_font *f, uint32_t colour, const char *text)
@@ -350,7 +351,7 @@ static void draw_none(void)
         static const char *const label[4] = {NULL, NULL, NULL, "Close"};
         t48_ui_softkeys(s, label, NULL);
     }
-    t48_damage_all();
+    damage(0, 0, s->w, s->h);
 }
 
 /* camera i's picture, or why there is none, in its box; its name over it in the tiles */
@@ -397,7 +398,7 @@ static void draw_cam(int i)
             for (int k = 0; k < 3; k++) t48_rect(s, x + k, y + k, w - 2 * k, h - 2 * k, INK);
         }
     }
-    t48_damage(x, y, w, h);
+    damage(x, y, w, h);
 }
 
 static void draw_empty(int i)
@@ -405,7 +406,7 @@ static void draw_empty(int i)
     int x, y, w, h;
     box(i, &x, &y, &w, &h);
     t48_fill(s, x, y, w, h, t48_theme_now()->panel);
-    t48_damage(x, y, w, h);
+    damage(x, y, w, h);
 }
 
 static int btn_y(void) { return s->h - 16 - 56; }
@@ -426,28 +427,19 @@ static void draw_info(void)
     x = t48_text(s, x, (hh - nf->height) / 2, nf, INK, c->name) + (small ? 10 : 16);
     pthread_mutex_lock(&mu);
     int state = c->state;
-    double fps = rate(c);
     if (c->streaming && c->shown) {
-        char r[32] = "";
-        if (c->ntimes >= 2) snprintf(r, sizeof r, "%.1f a second", fps);
-        if (small) snprintf(line, sizeof line, "Stream %s", r);
-        else snprintf(line, sizeof line, "Stream: %s%s%d x %d%s", r, r[0] ? ", " : "", c->jw, c->jh, deblock ? "" : ", no deblocking");
+        if (small) snprintf(line, sizeof line, "Stream");
+        else snprintf(line, sizeof line, "Stream, %d x %d%s", c->jw, c->jh, deblock ? "" : ", no deblocking");
     } else if (c->stream && !c->smsg[0]) snprintf(line, sizeof line, "Opening the stream");
     else if (c->stream && (!c->url[0] || state == FAILING)) snprintf(line, sizeof line, "%s", c->smsg);
     else if (state == FAILING) snprintf(line, sizeof line, "%s", c->msg);
     else if (!c->shown) snprintf(line, sizeof line, "Waiting for a picture");
     else if (c->stream && small) snprintf(line, sizeof line, "%s", c->smsg);
-    else if (c->stream) {
-        char r[32] = "";
-        if (c->ntimes >= 2) snprintf(r, sizeof r, ": %.1f a second", fps);
-        snprintf(line, sizeof line, "%s; pictures every %d ms%s", c->smsg, interval_ms, r);
-    } else {
+    else if (c->stream) snprintf(line, sizeof line, "%s; pictures every %d ms", c->smsg, interval_ms);
+    else {
         static const char *const part[4] = {"", ", read at 1/2", ", read at 1/4", ", read at 1/8"};
-        char r[32] = "";
-        if (c->ntimes >= 2) snprintf(r, sizeof r, small ? "%.1f a second" : ": %.1f a second", fps);
-        if (small && r[0]) snprintf(line, sizeof line, "%s", r);
-        else if (small) snprintf(line, sizeof line, "Every %d ms", interval_ms);
-        else snprintf(line, sizeof line, "Every %d ms%s, %d x %d%s", interval_ms, r, c->jw, c->jh, part[c->jscale & 3]);
+        if (small) snprintf(line, sizeof line, "Every %d ms", interval_ms);
+        else snprintf(line, sizeof line, "Every %d ms, %d x %d%s", interval_ms, c->jw, c->jh, part[c->jscale & 3]);
     }
     pthread_mutex_unlock(&mu);
     where[0] = 0;
@@ -459,31 +451,33 @@ static void draw_info(void)
     int bad = state == FAILING || (c->stream && c->smsg[0]);
     t48_text_fit(s, x + ls + 8, (hh - sf->height) / 2, s->w - x - ls - 8 - rw - m, sf, bad ? lamp_colour(FAILING) : DIM, line);
     if (rw) t48_text_right(s, s->w - m, (hh - t48_font_normal.height) / 2, &t48_font_normal, DIM, where);
-    t48_damage(0, 0, s->w, hh);
+    damage(0, 0, s->w, hh);
     if (touch && ncam > 1) {
         int bw = (s->w - 32 - 20) / 3, by = btn_y();
         t48_ui_btn(s, 16, by, bw, 56, "Previous", T48_UI_PLAIN);
         t48_ui_btn(s, 16 + bw + 10, by, bw, 56, "Tiles", T48_UI_PLAIN);
         t48_ui_btn(s, 16 + 2 * (bw + 10), by, bw, 56, "Next", T48_UI_PLAIN);
-        t48_damage(0, by, s->w, 56);
+        damage(0, by, s->w, 56);
     }
 }
 
+/* the whole screen, then shown */
 static void draw_all(void)
 {
-    if (!ncam) { draw_none(); return; }
     if (paused) return;
-    if (view == FULL) {   /* the picture's box is the whole screen */
+    if (!ncam) draw_none();
+    else if (view == FULL) {   /* the picture's box is the whole screen */
         draw_cam(cur);
         if (info) draw_info();
-        return;
+    } else {
+        t48_fill(s, 0, 0, s->w, s->h, T48_RGB(0, 0, 0));
+        damage(0, 0, s->w, s->h);
+        for (int i = 0; i < cols() * rows(); i++) {
+            if (i < ncam) draw_cam(i);
+            else draw_empty(i);
+        }
     }
-    t48_fill(s, 0, 0, s->w, s->h, T48_RGB(0, 0, 0));
-    t48_damage_all();
-    for (int i = 0; i < cols() * rows(); i++) {
-        if (i < ncam) draw_cam(i);
-        else draw_empty(i);
-    }
+    if (flipping) s = t48_flip();   /* the next buffer holds an older screen: everything is drawn each time */
 }
 
 /* ---------- what the owner does ---------- */
@@ -568,8 +562,7 @@ static int on_key(int key)
         else if (key == T48_KEY_OK) { go_full(cur); return 0; }
         if (!ring || was != cur) {
             ring = 1;
-            draw_cam(was);
-            draw_cam(cur);
+            draw_all();
         }
         return 0;
     }
@@ -611,6 +604,8 @@ int main(void)
 {
     if (t48_app_init() < 0) return 1;
     s = t48_screen();
+    t48_surface *fs = t48_flip_start();
+    if (fs) { s = fs; flipping = 1; }
     small = t48_ui_is_small();
     touch = t48_has_touch();
     ring = !touch;   /* without touch the arrows are the way about: show where they are */
@@ -674,16 +669,17 @@ int main(void)
         case T48_EV_FD: {
             char b[64];
             while (read(wake[0], b, sizeof b) > 0) {}
+            int any = 0;
             for (int i = 0; i < ncam; i++) {
                 pthread_mutex_lock(&mu);
                 int fresh = cams[i].fresh;
                 cams[i].fresh = 0;
                 pthread_mutex_unlock(&mu);
-                if (fresh && visible(i) && !paused) {
-                    draw_cam(i);
-                    if (view == FULL && info) draw_info();
-                    if (view == FULL) full_shown++;
-                }
+                if (fresh && visible(i)) any = 1;
+            }
+            if (any && !paused) {
+                draw_all();
+                if (view == FULL) full_shown++;
             }
             break;
         }
