@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* cameras: up to four network cameras, each shown by fetching its JPEG
- * picture again and again (a snapshot address, not a video stream). Tiles
- * for all of them, or one on the whole screen. Each camera has a thread that
- * fetches (fetch.c), decodes and fits the picture to its box (picture.c);
- * this thread only copies finished pictures to the screen. The addresses
- * are settings, as they are long: typed on the phone's web page, or with the
- * phone's keyboard in Settings, App settings. */
+/* cameras: up to four network cameras. In the tiles each is shown by
+ * fetching its JPEG picture again and again (a snapshot address); one on the
+ * whole screen plays its H.264 stream instead if it has an rtsp:// address,
+ * and falls back to pictures if the stream fails. Each camera has a thread
+ * that fetches (fetch.c) or receives (rtsp.c), decodes (picture.c, vdec.c)
+ * and fits the picture to its box; this thread only copies finished pictures
+ * to the screen. The addresses are settings, as they are long: typed on the
+ * phone's web page, or with the phone's keyboard in Settings, App settings. */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -16,6 +17,8 @@
 #include <unistd.h>
 #include "fetch.h"
 #include "picture.h"
+#include "rtsp.h"
+#include "vdec.h"
 #include "t48.h"
 
 #define MAXCAM 4
@@ -23,18 +26,26 @@
 #define INTERVAL_MIN 100
 #define INFO_MS 5000
 #define TIMER_INFO 1
+#define STREAM_RETRY_MS 20000
 
 enum { WAITING, SHOWING, FAILING };
 enum { GRID, FULL };
 
 struct cam {
-    char name[64], url[256];
+    char name[64], url[256], rtsp_url[256];
     fetcher *f;
     picture *pic;
+    rtsp *rt;                  /* with an rtsp:// address */
+    vdec *vd;
+    uint32_t *hold;            /* its last tile picture, shown bigger until the whole screen has one */
+    int hold_w, hold_h, hold_ok;
     pthread_t th;
     /* under mu */
     int want, bw, bh, gen;     /* this thread to it: fetch, for a box this size */
     int every;                 /* and this often, in ms */
+    int stream;                /* play the stream rather than fetch pictures */
+    int streaming;             /* its thread to this: stream pictures are coming */
+    char smsg[64];             /* why the stream is not playing */
     uint32_t *front, *back;    /* the picture last made, and the one being made */
     int fgen, fresh;
     int state;
@@ -45,7 +56,7 @@ struct cam {
 };
 
 static struct cam cams[MAXCAM];
-static int ncam, interval_ms = 1000, interval_tiles = 1000, crop;   /* one camera, the tiles */
+static int ncam, interval_ms = 1000, interval_tiles = 1000, crop, deblock = 1;   /* intervals: one camera, the tiles */
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv;
 static int wake[2] = {-1, -1};
@@ -65,11 +76,78 @@ static long long now_ms(void)
 
 /* ---------- each camera's thread ---------- */
 
+static int has_key(const uint8_t *au, size_t len)
+{
+    for (size_t i = 0; i + 4 < len; i++)
+        if (!au[i] && !au[i + 1] && au[i + 2] == 1 && (au[i + 3] & 0x1F) == 5) return 1;
+    return 0;
+}
+
+static int keep_streaming(struct cam *c, int gen)
+{
+    pthread_mutex_lock(&mu);
+    int go = c->want && c->stream && c->gen == gen;
+    pthread_mutex_unlock(&mu);
+    return go;
+}
+
+/* play the stream into the box until told to stop (0) or it fails (-1, why in err) */
+static int run_stream(struct cam *c, int gen, int bw, int bh, char *err, size_t errn)
+{
+    static const uint8_t none[64];
+    if (rtsp_start(c->rt, err, errn) < 0) return keep_streaming(c, gen) ? -1 : 0;
+    vdec_reset(c->vd);
+    size_t pl;
+    const uint8_t *pp = rtsp_params(c->rt, &pl);
+    if (pl) {
+        uint8_t pb[512 + 64];
+        memcpy(pb, pp, pl);
+        memcpy(pb + pl, none, 64);
+        int w, h;
+        vdec_picture(c->vd, pb, pl, c->back, bw, bh, crop, &w, &h, err, errn);
+    }
+    int seen_key = 0, logged = 0;
+    while (keep_streaming(c, gen)) {
+        const uint8_t *au;
+        size_t len;
+        if (rtsp_next(c->rt, &au, &len, err, errn) < 0) break;
+        if (!seen_key && !has_key(au, len)) continue;   /* a picture needs the key picture before it */
+        seen_key = 1;
+        int w, h, got = vdec_picture(c->vd, au, len, c->back, bw, bh, crop, &w, &h, err, errn);
+        if (got < 0) break;
+        if (!got) continue;
+        pthread_mutex_lock(&mu);
+        if (gen == c->gen) {
+            uint32_t *t = c->front;
+            c->front = c->back;
+            c->back = t;
+            c->fgen = gen;
+            c->state = SHOWING;
+            c->jw = w, c->jh = h, c->jscale = 0;
+            c->times[c->ntimes++ % 8] = now_ms();
+            c->shown = 1;
+            c->streaming = 1;
+            c->smsg[0] = 0;
+            c->fresh = 1;
+        }
+        pthread_mutex_unlock(&mu);
+        if (!logged) { fprintf(stderr, "cameras: %s: stream, %d x %d (%s)\n", c->name, w, h, rtsp_where(c->rt)); logged = 1; }
+        if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
+    }
+    int stopped = !keep_streaming(c, gen);
+    rtsp_stop(c->rt);
+    pthread_mutex_lock(&mu);
+    c->streaming = 0;
+    pthread_mutex_unlock(&mu);
+    return stopped ? 0 : -1;
+}
+
 static void *worker(void *arg)
 {
     struct cam *c = arg;
     char err[64];
     int fails = 0, last_state = -1;
+    long long stream_retry = 0;
     for (;;) {
         pthread_mutex_lock(&mu);
         while (!c->want) {
@@ -78,8 +156,34 @@ static void *worker(void *arg)
             pthread_mutex_lock(&mu);
             if (!c->want) pthread_cond_wait(&cv, &mu);
         }
-        int gen = c->gen, bw = c->bw, bh = c->bh, every = c->every;
+        int gen = c->gen, bw = c->bw, bh = c->bh, every = c->every, stream = c->stream;
+        if (!stream) stream_retry = 0;   /* a fresh try the next time it is opened */
         pthread_mutex_unlock(&mu);
+
+        if (stream && now_ms() >= stream_retry) {
+            int r = run_stream(c, gen, bw, bh, err, sizeof err);
+            if (r == 0) continue;   /* told to stop: see what is wanted now */
+            fprintf(stderr, "cameras: %s: %s (%s)\n", c->name, err, rtsp_where(c->rt));
+            stream_retry = now_ms() + STREAM_RETRY_MS;
+            pthread_mutex_lock(&mu);
+            snprintf(c->smsg, sizeof c->smsg, "%s", err);
+            c->fresh = 1;
+            pthread_mutex_unlock(&mu);
+            if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
+        }
+        if (!c->url[0]) {   /* a stream only: nothing to fetch, so wait to be told otherwise */
+            pthread_mutex_lock(&mu);
+            if (!stream) { c->state = WAITING; snprintf(c->msg, sizeof c->msg, "Stream only: open it"); c->fresh = 1; }
+            long long left = stream ? stream_retry - now_ms() : 0;
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            ts.tv_sec += left > 0 ? left / 1000 + 1 : 3600;
+            while (c->want && c->gen == gen && c->stream == stream && (!stream || now_ms() < stream_retry))
+                if (pthread_cond_timedwait(&cv, &mu, &ts)) break;
+            pthread_mutex_unlock(&mu);
+            if (write(wake[1], "", 1) < 0 && errno != EAGAIN) break;
+            continue;
+        }
 
         long long t0 = now_ms();
         unsigned char *jpg;
@@ -95,6 +199,7 @@ static void *worker(void *arg)
                 c->front = c->back;
                 c->back = t;
                 c->fgen = gen;
+                c->streaming = 0;
                 c->state = SHOWING;
                 c->jw = jw, c->jh = jh, c->jscale = sc;
                 c->times[c->ntimes++ % 8] = now_ms();
@@ -125,7 +230,7 @@ static void *worker(void *arg)
         }
         long long due = t0 + delay;
         pthread_mutex_lock(&mu);
-        while (c->want && c->gen == gen) {
+        while (c->want && c->gen == gen && c->stream == stream && (!stream || now_ms() < stream_retry || due < stream_retry)) {
             long long left = due - now_ms();
             if (left <= 0) break;
             struct timespec ts;
@@ -162,6 +267,7 @@ static int visible(int i) { return view == GRID ? 1 : i == cur; }
 /* tell the threads what is on the screen now */
 static void arrange(int running)
 {
+    int stopped[MAXCAM] = {0};
     pthread_mutex_lock(&mu);
     for (int i = 0; i < ncam; i++) {
         struct cam *c = &cams[i];
@@ -175,11 +281,16 @@ static void arrange(int running)
             c->want = want;
         }
         c->every = view == FULL ? interval_ms : interval_tiles;
+        int stream = want && view == FULL && c->rt;
+        stopped[i] = c->stream && !stream;
+        c->stream = stream;
     }
     pthread_cond_broadcast(&cv);
     pthread_mutex_unlock(&mu);
-    if (!running)
-        for (int i = 0; i < ncam; i++) fetch_abort(cams[i].f);
+    for (int i = 0; i < ncam; i++) {
+        if (!running) fetch_abort(cams[i].f);
+        if (stopped[i]) rtsp_abort(cams[i].rt);   /* wake it from waiting on the stream */
+    }
 }
 
 /* ---------- drawing ---------- */
@@ -252,10 +363,18 @@ static void draw_cam(int i)
     snprintf(msg, sizeof msg, "%s", c->msg);
     if (have) t48_blit(s, x, y, c->front, w, h, w);
     pthread_mutex_unlock(&mu);
-    if (!have) {
+    int held = !have && view == FULL && c->hold_ok;
+    if (held) {   /* its tile's picture, bigger, until the first on the whole screen */
+        for (int yy = 0; yy < h; yy++) {
+            const uint32_t *src = c->hold + (size_t)(yy * c->hold_h / h) * c->hold_w;
+            uint32_t *d = s->px + (size_t)(y + yy) * s->stride + x;
+            for (int xx = 0; xx < w; xx++) d[xx] = src[xx * c->hold_w / w];
+        }
+    } else if (!have) {
         t48_fill(s, x, y, w, h, T48_RGB(0, 0, 0));
         int cy = y + h / 2 - t48_font_normal.height;
-        if (state == FAILING) {
+        if (state == WAITING && msg[0]) t48_text_centre(s, x + w / 2, cy, &t48_font_normal, DIM, msg);
+        else if (state == FAILING) {
             t48_text_centre(s, x + w / 2, cy, &t48_font_bold, lamp_colour(FAILING), msg);
             t48_text_centre(s, x + w / 2, cy + t48_font_bold.height + 6, f == &t48_font_small ? f : &t48_font_normal, DIM, "Trying again");
         } else t48_text_centre(s, x + w / 2, cy, &t48_font_normal, DIM, "Waiting for a picture");
@@ -304,9 +423,21 @@ static void draw_info(void)
     pthread_mutex_lock(&mu);
     int state = c->state;
     double fps = rate(c);
-    if (state == FAILING) snprintf(line, sizeof line, "%s", c->msg);
+    if (c->streaming && c->shown) {
+        char r[32] = "";
+        if (c->ntimes >= 2) snprintf(r, sizeof r, "%.1f a second", fps);
+        if (small) snprintf(line, sizeof line, "Stream %s", r);
+        else snprintf(line, sizeof line, "Stream: %s%s%d x %d%s", r, r[0] ? ", " : "", c->jw, c->jh, deblock ? "" : ", no deblocking");
+    } else if (c->stream && !c->smsg[0]) snprintf(line, sizeof line, "Opening the stream");
+    else if (c->stream && (!c->url[0] || state == FAILING)) snprintf(line, sizeof line, "%s", c->smsg);
+    else if (state == FAILING) snprintf(line, sizeof line, "%s", c->msg);
     else if (!c->shown) snprintf(line, sizeof line, "Waiting for a picture");
-    else {
+    else if (c->stream && small) snprintf(line, sizeof line, "%s", c->smsg);
+    else if (c->stream) {
+        char r[32] = "";
+        if (c->ntimes >= 2) snprintf(r, sizeof r, ": %.1f a second", fps);
+        snprintf(line, sizeof line, "%s; pictures every %d ms%s", c->smsg, interval_ms, r);
+    } else {
         static const char *const part[4] = {"", ", read at 1/2", ", read at 1/4", ", read at 1/8"};
         char r[32] = "";
         if (c->ntimes >= 2) snprintf(r, sizeof r, small ? "%.1f a second" : ": %.1f a second", fps);
@@ -321,7 +452,8 @@ static void draw_info(void)
     const t48_font *sf = small ? &t48_font_small : &t48_font_normal;
     int ls = sf->height / 2;
     t48_fill(s, x, (hh - ls) / 2, ls, ls, lamp_colour(state));
-    t48_text_fit(s, x + ls + 8, (hh - sf->height) / 2, s->w - x - ls - 8 - rw - m, sf, state == FAILING ? lamp_colour(FAILING) : DIM, line);
+    int bad = state == FAILING || (c->stream && c->smsg[0]);
+    t48_text_fit(s, x + ls + 8, (hh - sf->height) / 2, s->w - x - ls - 8 - rw - m, sf, bad ? lamp_colour(FAILING) : DIM, line);
     if (rw) t48_text_right(s, s->w - m, (hh - t48_font_normal.height) / 2, &t48_font_normal, DIM, where);
     t48_damage(0, 0, s->w, hh);
     if (touch && ncam > 1) {
@@ -370,8 +502,24 @@ static void show_info(int on)
     t48_timer(TIMER_INFO, on ? INFO_MS : 0, 0);
 }
 
+/* every camera's tile picture, to show bigger until each has one for the whole screen */
+static void hold_tiles(void)
+{
+    pthread_mutex_lock(&mu);
+    for (int k = 0; k < ncam; k++) {
+        struct cam *c = &cams[k];
+        c->hold_ok = c->shown && c->fgen == c->gen && c->hold;
+        if (c->hold_ok) {
+            memcpy(c->hold, c->front, (size_t)c->bw * c->bh * 4);
+            c->hold_w = c->bw, c->hold_h = c->bh;
+        }
+    }
+    pthread_mutex_unlock(&mu);
+}
+
 static void go_full(int i)
 {
+    hold_tiles();
     full_shown = 0;
     full_since = now_ms();
     view = FULL;
@@ -468,9 +616,14 @@ int main(void)
         snprintf(key, sizeof key, "cam%d_url", i + 1);
         const char *url = t48_setting(key, "");
         while (*url == ' ') url++;
-        if (!*url) continue;
+        char rkey[16];
+        snprintf(rkey, sizeof rkey, "cam%d_rtsp", i + 1);
+        const char *rurl = t48_setting(rkey, "");
+        while (*rurl == ' ') rurl++;
+        if (!*url && !*rurl) continue;
         struct cam *c = &cams[ncam++];
         snprintf(c->url, sizeof c->url, "%s", url);
+        snprintf(c->rtsp_url, sizeof c->rtsp_url, "%s", rurl);
         snprintf(key, sizeof key, "cam%d_name", i + 1);
         snprintf(def, sizeof def, "Camera %d", i + 1);
         const char *name = t48_setting(key, def);
@@ -481,6 +634,7 @@ int main(void)
     interval_tiles = atoi(t48_setting("interval_tiles", "1000"));
     if (interval_tiles < INTERVAL_MIN) interval_tiles = INTERVAL_MIN;
     crop = !strcmp(t48_setting("fill", "false"), "true");
+    deblock = strcmp(t48_setting("deblock", "true"), "false") != 0;
 
     if (ncam) {
         pthread_condattr_t ca;
@@ -496,7 +650,13 @@ int main(void)
             c->pic = picture_new();
             c->front = malloc(px * 4);
             c->back = malloc(px * 4);
-            if (!c->f || !c->pic || !c->front || !c->back) return 1;
+            c->hold = malloc(px * 4);
+            if (!c->f || !c->pic || !c->front || !c->back || !c->hold) return 1;
+            if (c->rtsp_url[0]) {   /* made here, before the threads: the decoder's tables are shared */
+                c->rt = rtsp_new(c->rtsp_url);
+                c->vd = vdec_new(deblock);
+                if (!c->rt || !c->vd) return 1;
+            }
             pthread_create(&c->th, NULL, worker, c);
         }
     }

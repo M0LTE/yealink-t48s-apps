@@ -22,4 +22,10 @@ void fetch_abort(fetcher *f);
 /* The address without any password in it, for the log. */
 const char *fetch_where(const fetcher *f);
 
+/* For the other logins (rtsp.c): MD5 of a string as 32 hex digits, base64,
+ * and one key's value from a WWW-Authenticate header. */
+void login_md5_hex(const char *str, char out[33]);
+void login_base64(const char *in, char *out, size_t outn);
+void login_param(const char *h, const char *key, char *out, size_t outn);
+
 #endif

@@ -102,7 +102,7 @@ static void md5_block(md5_ctx *m, const unsigned char *p)
     m->s[0] += a; m->s[1] += b; m->s[2] += c; m->s[3] += d;
 }
 
-static void md5_hex(const char *str, char out[33])
+void login_md5_hex(const char *str, char out[33])
 {
     md5_ctx m = {{0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476}, 0, {0}};
     size_t len = strlen(str), i = 0;
@@ -119,7 +119,7 @@ static void md5_hex(const char *str, char out[33])
     for (int k = 0; k < 16; k++) sprintf(out + 2 * k, "%02x", (m.s[k / 4] >> (8 * (k % 4))) & 0xff);
 }
 
-static void base64(const char *in, char *out, size_t outn)
+void login_base64(const char *in, char *out, size_t outn)
 {
     static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t len = strlen(in), o = 0;
@@ -474,7 +474,7 @@ static int read_n(fetcher *f, size_t *len, size_t n)
 
 /* ---------- logins ---------- */
 
-static void challenge_param(const char *h, const char *key, char *out, size_t outn)
+void login_param(const char *h, const char *key, char *out, size_t outn)
 {
     out[0] = 0;
     size_t kl = strlen(key);
@@ -500,12 +500,12 @@ static int take_challenge(fetcher *f, const char *v)
 {
     if (!strncasecmp(v, "Digest", 6)) {
         char qop[64], stale[16];
-        challenge_param(v, "realm", f->realm, sizeof f->realm);
-        challenge_param(v, "nonce", f->nonce, sizeof f->nonce);
-        challenge_param(v, "opaque", f->opaque, sizeof f->opaque);
-        challenge_param(v, "algorithm", f->algorithm, sizeof f->algorithm);
-        challenge_param(v, "qop", qop, sizeof qop);
-        challenge_param(v, "stale", stale, sizeof stale);
+        login_param(v, "realm", f->realm, sizeof f->realm);
+        login_param(v, "nonce", f->nonce, sizeof f->nonce);
+        login_param(v, "opaque", f->opaque, sizeof f->opaque);
+        login_param(v, "algorithm", f->algorithm, sizeof f->algorithm);
+        login_param(v, "qop", qop, sizeof qop);
+        login_param(v, "stale", stale, sizeof stale);
         f->qop_auth = strstr(qop, "auth") != NULL;
         f->nc = 0;
         f->auth = 'D';
@@ -522,24 +522,24 @@ static void auth_header(fetcher *f, char *out, size_t outn)
     if (f->auth == 'B') {
         char up[300], b[420];
         snprintf(up, sizeof up, "%s:%s", f->user, f->pass);
-        base64(up, b, sizeof b);
+        login_base64(up, b, sizeof b);
         snprintf(out, outn, "Authorization: Basic %s\r\n", b);
         return;
     }
     char a1[600], ha1[33], a2[1100], ha2[33], resp[33], cnonce[17], all[1600];
     snprintf(a1, sizeof a1, "%s:%s:%s", f->user, f->realm, f->pass);
-    md5_hex(a1, ha1);
+    login_md5_hex(a1, ha1);
     snprintf(a2, sizeof a2, "GET:%s", f->path);
-    md5_hex(a2, ha2);
+    login_md5_hex(a2, ha2);
     snprintf(cnonce, sizeof cnonce, "%08lx%08lx", (unsigned long)random(), (unsigned long)time(NULL));
     if (!strcasecmp(f->algorithm, "MD5-sess")) {
         snprintf(a1, sizeof a1, "%s:%s:%s", ha1, f->nonce, cnonce);
-        md5_hex(a1, ha1);
+        login_md5_hex(a1, ha1);
     }
     f->nc++;
     if (f->qop_auth) snprintf(all, sizeof all, "%s:%s:%08x:%s:auth:%s", ha1, f->nonce, f->nc, cnonce, ha2);
     else snprintf(all, sizeof all, "%s:%s:%s", ha1, f->nonce, ha2);
-    md5_hex(all, resp);
+    login_md5_hex(all, resp);
     int n = snprintf(out, outn, "Authorization: Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", response=\"%s\"",
                      f->user, f->realm, f->nonce, f->path, resp);
     if (f->algorithm[0] && n > 0 && (size_t)n < outn) n += snprintf(out + n, outn - n, ", algorithm=%s", f->algorithm);

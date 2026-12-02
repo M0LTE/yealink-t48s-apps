@@ -1,8 +1,8 @@
 {
   "id": "cameras",
   "name": "Cameras",
-  "version": "0.1.1",
-  "description": "Up to four network cameras, from their JPEG picture addresses: tiles or one on the whole screen",
+  "version": "0.2.0",
+  "description": "Up to four network cameras: JPEG pictures in tiles, and an H.264 stream (RTSP) for one on the whole screen",
   "api": 6,
   "screen": "any",
   "exec": "cameras",
@@ -12,14 +12,19 @@
   "settings": [
     { "key": "cam1_name", "label": "Camera 1 name", "type": "text", "default": "Camera 1" },
     { "key": "cam1_url", "label": "Camera 1 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam1_rtsp", "label": "Camera 1 stream URL (rtsp://, H.264)", "type": "text", "default": "" },
     { "key": "cam2_name", "label": "Camera 2 name", "type": "text", "default": "Camera 2" },
     { "key": "cam2_url", "label": "Camera 2 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam2_rtsp", "label": "Camera 2 stream URL (rtsp://, H.264)", "type": "text", "default": "" },
     { "key": "cam3_name", "label": "Camera 3 name", "type": "text", "default": "Camera 3" },
     { "key": "cam3_url", "label": "Camera 3 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam3_rtsp", "label": "Camera 3 stream URL (rtsp://, H.264)", "type": "text", "default": "" },
     { "key": "cam4_name", "label": "Camera 4 name", "type": "text", "default": "Camera 4" },
     { "key": "cam4_url", "label": "Camera 4 picture URL (JPEG)", "type": "text", "default": "" },
+    { "key": "cam4_rtsp", "label": "Camera 4 stream URL (rtsp://, H.264)", "type": "text", "default": "" },
     { "key": "interval", "label": "One camera: new picture every (ms, 100 or more)", "type": "number", "default": "1000" },
     { "key": "interval_tiles", "label": "Tiles: new picture every (ms, 100 or more)", "type": "number", "default": "1000" },
-    { "key": "fill", "label": "Fill the screen, cutting the edges", "type": "bool", "default": "false" }
+    { "key": "fill", "label": "Fill the screen, cutting the edges", "type": "bool", "default": "false" },
+    { "key": "deblock", "label": "Streams: deblocking filter (off is faster, blockier)", "type": "bool", "default": "true" }
   ]
 }
