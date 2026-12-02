@@ -135,9 +135,26 @@ def snake():
     save(im.resize((S, S), Image.LANCZOS), "snake")
 
 
+def cameras():
+    # CCTV: a video camera with a person in it, as Material's "Video Camera
+    # Front", white on dark blue; drawn four times over and scaled down smooth
+    k = 4
+    blue, white = (18, 42, 94), (244, 246, 250)
+    im = Image.new("RGB", (S * k, S * k), blue)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((14 * k, 26 * k, 66 * k, 70 * k), 7 * k, fill=white)         # the body
+    d.polygon([(66 * k, 41 * k), (84 * k, 30 * k), (84 * k, 66 * k), (66 * k, 55 * k)], fill=white)   # the lens
+    d.ellipse((33 * k, 33 * k, 47 * k, 47 * k), fill=blue)                            # the head
+    d.pieslice((26 * k, 50 * k, 54 * k, 78 * k), 180, 360, fill=blue)                 # the shoulders
+    d.rectangle((26 * k, 63 * k, 54 * k, 64 * k), fill=blue)
+    im = im.resize((S, S), Image.LANCZOS)
+    save(im, "cameras")
+
+
 hello()
 waterfall()
 links()
 demo()
 nes()
 snake()
+cameras()
