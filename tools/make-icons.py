@@ -173,6 +173,35 @@ def doom():
     save(im.resize((S, S), Image.LANCZOS), "doom")
 
 
+def ubersdr():
+    # a little waterfall: noise, three carriers, a tuning cursor and band ticks
+    N = 4
+    im = Image.new("RGB", (S * N, S * N), (8, 12, 24))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((8 * N, 14 * N, 88 * N, 74 * N), 6 * N, fill=(14, 30, 64))
+    d.rounded_rectangle((10 * N, 16 * N, 86 * N, 72 * N), 4 * N, fill=(6, 12, 30))
+    for y in range(18, 71):
+        for x in range(11, 86):
+            v = 70 + 40 * math.sin(x * 0.7 + y * 0.3) + 30 * math.sin(x * 0.19 - y * 0.11)
+            if v < 0: v = 0
+            if v > 255: v = 255
+            col = (0, 0, 0)
+            if y < 24 + (x * 7) % 9:
+                col = (0, int(v * 0.55), int(v))
+            for j in range(N):
+                for i in range(N):
+                    im.putpixel((x * N + i, y * N + j), col)
+    # a few carriers
+    for cx, cc in ((22, (255, 210, 60)), (44, (255, 90, 50)), (68, (255, 210, 60))):
+        d.line((cx * N, 18 * N, cx * N, 71 * N), fill=cc, width=N)
+    d.line((52 * N, 18 * N, 52 * N, 71 * N), fill=(255, 40, 40), width=N)
+    for i in range(6):
+        x = 14 + i * 12
+        d.line((x * N, 78 * N, x * N, 84 * N), fill=(90, 150, 210), width=N)
+    d.rounded_rectangle((36 * N, 86 * N, 60 * N, 92 * N), 3 * N, fill=(150, 170, 200))
+    save(im.resize((S, S), Image.LANCZOS), "ubersdr")
+
+
 hello()
 waterfall()
 links()
@@ -181,3 +210,4 @@ nes()
 snake()
 cameras()
 doom()
+ubersdr()
