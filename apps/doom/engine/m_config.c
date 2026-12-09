@@ -1753,8 +1753,12 @@ static void SetVariable(default_t *def, char *value)
             {
                 intparm = scantokey[intparm];
             }
-            else
+            else if (intparm < 0 || intparm > 255)
             {
+                /* doomgeneric: this port's save writes a key code of 128 or
+                 * more for the keys with no scancode, such as KEY_FIRE and
+                 * KEY_USE (the save has no scancode to write). Read that back
+                 * as itself; upstream only knew scancodes and read it as 0. */
                 intparm = 0;
             }
 

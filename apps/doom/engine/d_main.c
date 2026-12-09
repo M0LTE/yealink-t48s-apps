@@ -1358,6 +1358,7 @@ void D_DoomMain (void)
     M_SetConfigFilenames("default.cfg", PROGRAM_PREFIX "doom.cfg");
     D_BindVariables();
     M_LoadDefaults();
+    printf("doom: key_fire %d, key_use %d\n", key_fire, key_use);
 
     // Save configuration at exit.
     I_AtExit(M_SaveDefaults, false);
