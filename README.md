@@ -9,6 +9,7 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [M0LTE/yealink-t
 | [links](apps/links) | Radio | A LinBPQ packet node at a glance: open links, sessions and neighbours (GB7RDG unless you change its address). |
 | [snake](apps/snake) | Games | The classic game: eat apples, grow, get faster. Keys or touch. |
 | [nes](apps/nes) | Games | Plays NES games, with sound. Two free ones come with it; more load from the data folder or a USB stick. |
+| [doom](apps/doom) | Games | Doom and Freedoom, with sound effects. Freedoom Phase 1 comes with it; other WADs load from the data folder or a USB stick. |
 | [demo](apps/demo) | Media | Real-time 3D, a tunnel, plasma and a scroller, in the old demo style, with a chiptune made as it plays: what the phone can draw and play. |
 | [CCTV](apps/cameras) | Media | Up to four network cameras: their JPEG pictures in tiles, and one camera's H.264 stream (RTSP) on the whole screen. |
 
@@ -16,6 +17,7 @@ Apps for the open firmware for the Yealink SIP-T48S desk phone: [M0LTE/yealink-t
 ![links](apps/links/screenshots/live.png)
 ![snake](apps/snake/screenshots/playing.png)
 ![nes](apps/nes/screenshots/game.png)
+![doom](apps/doom/screenshots/game.png)
 ![demo](apps/demo/screenshots/knot.png)
 ![CCTV](apps/cameras/screenshots/tiles.png)
 
@@ -92,7 +94,7 @@ It appears in the launcher. Settings go in `/data/config/apps/myapp.conf` as `ke
 
 AGPL-3.0-or-later (see `LICENSE`). libt48, which every app links, is AGPL-3.0-or-later too, so apps built with it are as well.
 
-What a published package contains besides this repository's code, all linked into the one program: libt48 with glyphs of its fonts (B612, IBM Plex and Figtree, SIL Open Font Licence 1.1), musl (MIT) and GCC's runtime library (GPL-3.0-or-later with the GCC Runtime Library Exception). The icons are drawn with DejaVu fonts (Bitstream Vera licence). The nes package also carries two homebrew games by Damian Yerrick, Thwaite and Concentration Room, each GPL-3.0-or-later and shipped unchanged as separate works, with their source kept beside them: [apps/nes/roms](apps/nes/roms/README.md). The cameras package also links TJpgDec by ChaN, the JPEG decoder (its own licence, kept in its source: [apps/cameras/tjpgd](apps/cameras/tjpgd/tjpgd.c)), the SDK's mbedTLS (Apache-2.0) and FFmpeg's H.264 decoder (LGPL-2.1-or-later, its licence in the package). Licence texts, and the source for the SDK's compiler: [NOTICE.md](https://github.com/M0LTE/yealink-t48s/blob/main/NOTICE.md) in the firmware repo.
+What a published package contains besides this repository's code, all linked into the one program: libt48 with glyphs of its fonts (B612, IBM Plex and Figtree, SIL Open Font Licence 1.1), musl (MIT) and GCC's runtime library (GPL-3.0-or-later with the GCC Runtime Library Exception). The icons are drawn with DejaVu fonts (Bitstream Vera licence). The nes package also carries two homebrew games by Damian Yerrick, Thwaite and Concentration Room, each GPL-3.0-or-later and shipped unchanged as separate works, with their source kept beside them: [apps/nes/roms](apps/nes/roms/README.md). The cameras package also links TJpgDec by ChaN, the JPEG decoder (its own licence, kept in its source: [apps/cameras/tjpgd](apps/cameras/tjpgd/tjpgd.c)), the SDK's mbedTLS (Apache-2.0) and FFmpeg's H.264 decoder (LGPL-2.1-or-later, its licence in the package). The doom package carries the doomgeneric port of the Doom source (GPL-2.0-or-later; source in [apps/doom/engine](apps/doom/engine)) and Freedoom Phase 1 (BSD-3-Clause, shipped unchanged as a separate work, with its licence and credits; packed as `freedoom1.wad.gz`). Licence texts, and the source for the SDK's compiler: [NOTICE.md](https://github.com/M0LTE/yealink-t48s/blob/main/NOTICE.md) in the firmware repo.
 
 ## Notice
 

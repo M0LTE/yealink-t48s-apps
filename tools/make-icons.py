@@ -151,6 +151,28 @@ def cameras():
     save(im, "cameras")
 
 
+def doom():
+    """A cacodemon: horns, one eye, teeth."""
+    N = 4
+    im = Image.new("RGB", (S * N, S * N), (10, 10, 14))
+    d = ImageDraw.Draw(im)
+
+    def P(*xy):
+        return tuple(v * N for v in xy)
+
+    d.polygon(P(14, 34, 26, 6, 40, 30), fill=(196, 188, 170))
+    d.polygon(P(82, 34, 70, 6, 56, 30), fill=(196, 188, 170))
+    d.ellipse(P(12, 20, 84, 92), fill=(158, 38, 36))
+    d.ellipse(P(16, 24, 80, 88), fill=(178, 46, 42))
+    d.ellipse(P(28, 34, 68, 50), fill=(120, 26, 26))
+    d.ellipse(P(34, 38, 62, 64), fill=(238, 232, 214))
+    d.ellipse(P(43, 44, 53, 56), fill=(24, 14, 12))
+    d.ellipse(P(24, 66, 72, 88), fill=(46, 8, 10))
+    for x in (30, 41, 52, 63):
+        d.polygon(P(x, 67, x + 8, 67, x + 4, 77), fill=(238, 232, 214))
+    save(im.resize((S, S), Image.LANCZOS), "doom")
+
+
 hello()
 waterfall()
 links()
@@ -158,3 +180,4 @@ demo()
 nes()
 snake()
 cameras()
+doom()
