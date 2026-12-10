@@ -118,8 +118,8 @@ The T46S has no touch. `make check` runs `tests/small/*.script` itself with
 `--model t46s` after the T48S scripts, and:
 
 1. `expectstate appsize 480x272`.
-2. `expectstate soft1` to `soft4` for the labels the small layout puts under
-   the soft keys.
+2. Check the labels under the soft keys on the screenshot. The first page is
+   Mode, Filter, Band, More; soft4 opens Step, Mute, Zoom, Back.
 3. Use `key soft1` to `key soft4`, `key up`, `key down`, `key ok` and `key x`
    for everything the big screen does by touch. Up and down zoom, left and
    right tune (a held key scrolls faster), and X backs out one level; a

@@ -719,8 +719,16 @@ static void draw_rx(uber_ui *u, t48_surface *s)
                  bi >= 0 ? uber_bands[bi].name : "Free", modes[mi].label, bw,
                  STEP_LABEL, u->volume, u->muted ? "  Muted" : "");
         t48_text_centre(s, s->w / 2, l.footer_y + 3, &t48_font_small, TH->dim, line);
-        draw_softkeys(s, (const char *const[]){"Mode", "Filter", "Band", "Zoom"},
-                      (const int[]){T48_UI_PLAIN, T48_UI_PLAIN, T48_UI_PLAIN, T48_UI_PLAIN});
+        if (u->soft_page == 0) {
+            draw_softkeys(s, (const char *const[]){"Mode", "Filter", "Band", "More"},
+                          (const int[]){T48_UI_PLAIN, T48_UI_PLAIN, T48_UI_PLAIN, T48_UI_PLAIN});
+        } else {
+            char st[16];
+            snprintf(st, sizeof st, "Step %s", STEP_LABEL);
+            draw_softkeys(s, (const char *const[]){st, u->muted ? "Muted" : "Mute", "Zoom", "Back"},
+                          (const int[]){T48_UI_PLAIN, u->muted ? T48_UI_STOP : T48_UI_PLAIN,
+                                        T48_UI_PLAIN, T48_UI_PLAIN});
+        }
     }
     t48_damage_all();
 }
@@ -978,6 +986,7 @@ static void connect_current(uber_ui *u)
     snprintf(p.mode, sizeof p.mode, "%s", u->mode);
     p.bw_low = u->bwlow;
     p.bw_high = u->bwhigh;
+    u->soft_page = 0;
     p.center = u->center;
     p.bin_hz = (double)source_span(u->span) / 1024.0;
     u->net = net_start(&u->current, u->password, &p, &u->sp, &u->au, &u->ns);
@@ -1239,10 +1248,18 @@ static void soft_key(uber_ui *u, int key)
     } else if (u->screen == SC_CONNECTING) {
         if (idx == 3) leave_receiver(u);
     } else if (u->screen == SC_RX) {
-        if (idx == 0) cycle_mode(u);
-        else if (idx == 1) cycle_filter(u);
-        else if (idx == 2) cycle_band(u);
-        else if (idx == 3) zoom_cycle(u);
+        if (u->soft_page == 0) {
+            if (idx == 0) cycle_mode(u);
+            else if (idx == 1) cycle_filter(u);
+            else if (idx == 2) cycle_band(u);
+            else u->soft_page = 1;
+        } else {
+            if (idx == 0) { u->step = (u->step + 1) % NSTEPS; u->dirty = 1; }
+            else if (idx == 1) mute_toggle(u);
+            else if (idx == 2) zoom_cycle(u);
+            else u->soft_page = 0;
+        }
+        u->dirty = 1;
     }
 }
 
