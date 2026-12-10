@@ -7,6 +7,7 @@ Listen to and tune UberSDR receivers on the phone: the public list from [instanc
 ![zoomed, keeping the history](screenshots/zoom.png)
 ![17 m](screenshots/band.png)
 ![the T46S](screenshots/t46-rx.png)
+![the T46S controls](screenshots/t46-controls.png)
 ![on the phone](screenshots/on-phone.png)
 ![MW](screenshots/mw.png)
 
@@ -16,7 +17,7 @@ The list shows **My receiver** first, from the `my_receiver` setting, then the p
 
 On the T48S (800x480, touch): tap a receiver to listen, tap the waterfall to tune, drag it to pan, tap a band, a mode, BW, Step, - or + for zoom, Mute or Vol. Tap the frequency to type it in kHz on the phone's keyboard. The arrows tune by the step, and holding one scrolls faster the longer it is held; up and down zoom in and out; `#` and Step change the step: 0.1k, 1k, 3k, 5k, 9k, 10k, 100k and 1M. X is back to the list, then closes the app.
 
-On the T46S (480x272, no touch, four soft keys): the arrows tune and zoom as above, OK opens the kHz entry, X goes back. The soft keys are Mode, Filter, Band and Zoom; `*` mutes; the phone's volume keys set the loudness. The list's soft keys are Refresh, My rx, Open and Close.
+On the T46S (480x272, no touch, four soft keys): the arrows tune and zoom as above, OK opens the kHz entry, X goes back. The first soft key page is Mode, Filter, Band and More; More opens Step, Mute, Zoom and Back. `*` still mutes and `#` changes the step; the phone's volume keys set the loudness. The list's soft keys are Refresh, My rx, Open and Close.
 
 | Mode | Filters |
 |---|---|

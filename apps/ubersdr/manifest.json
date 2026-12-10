@@ -1,7 +1,7 @@
 {
   "id": "ubersdr",
   "name": "UberSDR",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Listen to UberSDR receivers: live waterfall, USB, LSB, CW and AM",
   "api": 6,
   "screen": "any",

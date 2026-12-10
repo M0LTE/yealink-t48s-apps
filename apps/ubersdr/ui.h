@@ -43,6 +43,7 @@ typedef struct uber_ui {
     int net_wanted;
 
     int screen;
+    int soft_page;          /* the T46's second soft key page */
     int paused;
     int sel, top;
     int selected;
