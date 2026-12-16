@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Keeps the old feed addresses (https://m0lte.github.io/yealink-t48s-apps/...) in
+# step with the new site: every hour, copy the indexes (tools/mirror.py) and publish
+# them on Pages when they differ from what is live here.
+# GitHub turns off a public repository's scheduled workflows after 60 days with no
+# activity, so a run on a repository whose last commit is 45 days old commits
+# nothing but a keep-alive.
+name: mirror
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  # for the apps repository to call after it publishes, if it is ever given a token
+  repository_dispatch:
+    types: [feed-published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Indexes from the new site
+        run: python3 tools/mirror.py public
+
+      - name: Different from what is live?
+        id: diff
+        run: |
+          changed=no
+          for f in $(cd public && find . -name index.json | sed 's#^\./##'); do
+            if ! curl -fsSL -o live.json "https://m0lte.github.io/yealink-t48s-apps/$f" || ! cmp -s live.json "public/$f"; then
+              echo "$f: changed"; changed=yes
+            fi
+          done
+          [ "$GITHUB_EVENT_NAME" = schedule ] || changed=yes
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.diff.outputs.changed == 'yes'
+        with:
+          path: public/
+
+      - name: Keep the schedule alive
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -q -m "Keep the hourly mirror's schedule alive"
+            git push -q origin HEAD
+          fi
+
+  pages:
+    needs: mirror
+    if: needs.mirror.outputs.changed == 'yes'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
